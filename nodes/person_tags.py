@@ -32,20 +32,8 @@ def _infer_bool(text: str) -> bool:
     return "1girl" in parts and "1boy" not in parts
 
 
-def parse_person_tag_bundle(raw: str) -> tuple[dict[str, dict], bool]:
-    """Parse a person tag bundle into normalized entries.
-
-    Returns ``(entries, is_json)``. ``is_json`` is False when ``raw`` is not a
-    JSON object, which keeps legacy plain-text tags working.
-    """
-    if not isinstance(raw, str) or not raw.strip().startswith("{"):
-        return {}, False
-    try:
-        parsed = json.loads(raw)
-    except (TypeError, ValueError):
-        return {}, False
-    if not isinstance(parsed, dict):
-        return {}, False
+def _normalize_entries(parsed: dict) -> dict[str, dict]:
+    """Normalize a raw tag-bundle dictionary into typed entries."""
     if parsed.get("__mincore_person_tags__") and isinstance(
         parsed.get("entries"), dict
     ):
@@ -76,7 +64,24 @@ def parse_person_tag_bundle(raw: str) -> tuple[dict[str, dict], bool]:
             "bool": bool_value,
             "has_explicit_bool": has_explicit_bool,
         }
-    return entries, True
+    return entries
+
+
+def parse_person_tag_bundle(raw: str) -> tuple[dict[str, dict], bool]:
+    """Parse a person tag bundle into normalized entries.
+
+    Returns ``(entries, is_json)``. ``is_json`` is False when ``raw`` is not a
+    JSON object, which keeps legacy plain-text tags working.
+    """
+    if not isinstance(raw, str) or not raw.strip().startswith("{"):
+        return {}, False
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}, False
+    if not isinstance(parsed, dict):
+        return {}, False
+    return _normalize_entries(parsed), True
 
 
 def serialize_person_tag_bundle(entries: dict[str, dict]) -> str:
@@ -140,59 +145,6 @@ def _resolve_category_key(
     if meta_title and meta_title != default_display_name:
         return meta_title
     return fallback_key
-
-
-def _link_source_id(link) -> str:
-    """Return the source node id from a prompt link, or an empty string."""
-    if not (isinstance(link, (list, tuple)) and len(link) == 2):
-        return ""
-    source_id = link[0]
-    if not isinstance(source_id, (str, int)):
-        return ""
-    return str(source_id)
-
-
-def _source_title_for_input(cls, node_id, input_name: str) -> str:
-    """Return the title of the node connected to ``input_name``."""
-    prompt = _hidden_prompt(cls)
-    if not prompt:
-        return ""
-    inputs = _prompt_node_data(cls, node_id).get("inputs")
-    if not isinstance(inputs, dict):
-        return ""
-    link = inputs.get(input_name)
-    if link is None and "." in input_name:
-        link = inputs.get(input_name.rsplit(".", 1)[-1])
-    source_id = _link_source_id(link)
-    if not source_id:
-        return ""
-
-    # Reroutes are normally resolved by the frontend; follow them defensively.
-    for _ in range(16):
-        source = prompt.get(source_id)
-        if not isinstance(source, dict):
-            return ""
-        if "Reroute" not in str(source.get("class_type", "")):
-            break
-        source_inputs = source.get("inputs")
-        if not isinstance(source_inputs, dict):
-            return ""
-        next_id = ""
-        for value in source_inputs.values():
-            next_id = _link_source_id(value)
-            if next_id:
-                break
-        if not next_id:
-            return ""
-        source_id = next_id
-
-    source = prompt.get(source_id)
-    if not isinstance(source, dict):
-        return ""
-    meta = source.get("_meta")
-    if not isinstance(meta, dict):
-        return ""
-    return str(meta.get("title") or "").strip()
 
 
 def _ordered_tag_values(values) -> list[tuple[str, object]]:
@@ -264,7 +216,14 @@ class MinCore_PersonTagCategory(io.ComfyNode):
                 ),
                 io.String.Output(
                     "CATEGORY_TAG",
-                    tooltip="JSON category entry for Person Tags Bundle Min.",
+                    tooltip="JSON string of the category entry.",
+                ),
+                io.Dict.Output(
+                    "CATEGORY_JSON",
+                    tooltip=(
+                        "Category key/value dictionary for Person Tags "
+                        "Bundle Min."
+                    ),
                 ),
             ],
             hidden=[io.Hidden.unique_id, io.Hidden.prompt],
@@ -296,8 +255,9 @@ class MinCore_PersonTagCategory(io.ComfyNode):
             fallback_key="Tags",
             default_display_name=_CATEGORY_DISPLAY_NAME,
         )
-        category_json = json.dumps({key: tags_text}, ensure_ascii=False)
-        return io.NodeOutput(tags_text, category_json)
+        category_entry = {key: tags_text}
+        category_json = json.dumps(category_entry, ensure_ascii=False)
+        return io.NodeOutput(tags_text, category_json, category_entry)
 
 
 class MinCore_PersonTagSwitch(io.ComfyNode):
@@ -368,7 +328,14 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                 ),
                 io.String.Output(
                     "CATEGORY_TAG",
-                    tooltip="JSON category entry for Person Tags Bundle Min.",
+                    tooltip="JSON string of the category entry.",
+                ),
+                io.Dict.Output(
+                    "CATEGORY_JSON",
+                    tooltip=(
+                        "Category key/value dictionary for Person Tags "
+                        "Bundle Min."
+                    ),
                 ),
             ],
             hidden=[io.Hidden.unique_id, io.Hidden.prompt],
@@ -418,11 +385,14 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
             fallback_key="Boy/Girl",
             default_display_name=_SWITCH_DISPLAY_NAME,
         )
-        category_json = json.dumps(
-            {key: {"tags": selected_tags, "bool": bool_value}},
-            ensure_ascii=False,
+        category_entry = {key: {"tags": selected_tags, "bool": bool_value}}
+        category_json = json.dumps(category_entry, ensure_ascii=False)
+        return io.NodeOutput(
+            selected_tags,
+            bool_value,
+            category_json,
+            category_entry,
         )
-        return io.NodeOutput(selected_tags, bool_value, category_json)
 
 
 class MinCore_PersonTagsBundle(io.ComfyNode):
@@ -431,7 +401,7 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
     @classmethod
     def define_schema(cls) -> io.Schema:
         tag_template = io.Autogrow.TemplatePrefix(
-            io.String.Input("tag", optional=True, force_input=True),
+            io.Dict.Input("tag", optional=True),
             prefix="tag_",
             min=0,
             max=100,
@@ -455,7 +425,8 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
                     template=tag_template,
                     optional=True,
                     tooltip=(
-                        "Connect CATEGORY_TAG outputs or plain STRING nodes."
+                        "Connect CATEGORY_JSON outputs from Person Tag "
+                        "Category Min or Person Tag Switch Min."
                     ),
                 ),
             ],
@@ -467,30 +438,15 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
                     ),
                 ),
             ],
-            hidden=[io.Hidden.unique_id, io.Hidden.prompt],
         )
 
     @classmethod
     def execute(cls, tags=None) -> io.NodeOutput:
         combined: dict[str, dict] = {}
-
-        node_id = str(
-            getattr(getattr(cls, "hidden", None), "unique_id", "") or ""
-        )
-        for name, value in _ordered_tag_values(tags):
-            raw = str(value or "")
-            if not raw.strip():
+        for _name, value in _ordered_tag_values(tags):
+            if not isinstance(value, dict):
                 continue
-            entries, is_json = parse_person_tag_bundle(raw)
-            if is_json:
-                combined.update(entries)
-                continue
-            key = _source_title_for_input(cls, node_id, f"tags.{name}") or name
-            combined[key] = {
-                "tags": raw,
-                "bool": _infer_bool(raw),
-                "has_explicit_bool": False,
-            }
+            combined.update(_normalize_entries(value))
 
         return io.NodeOutput(serialize_person_tag_bundle(combined))
 
