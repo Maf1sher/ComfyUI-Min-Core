@@ -1,0 +1,226 @@
+"""Categorized person tag nodes.
+
+A person tag bundle is a JSON object mapping category names to either plain
+tag text or a ``{"tags": ..., "bool": ...}`` entry for boolean switches. The
+bundle is passed as a plain string to Pose Gallery's ``person_tag_X`` inputs.
+"""
+
+import json
+
+from comfy_api.latest import io
+
+
+_CATEGORY_DISPLAY_NAME = "Person Tag Category Min"
+
+_TRUE_VALUES = {"true", "1", "yes", "1girl", "girl", "female"}
+
+
+# ── Bundle helpers ────────────────────────────────────────────────────────────
+
+def _infer_bool(text: str) -> bool:
+    """Infer a boolean state from tag text (e.g. ``1girl`` -> True)."""
+    normalized = str(text or "").strip().casefold()
+    if not normalized:
+        return False
+    if normalized in _TRUE_VALUES:
+        return True
+    parts = [part.strip() for part in normalized.split(",")]
+    return "1girl" in parts and "1boy" not in parts
+
+
+def parse_person_tag_bundle(raw: str) -> tuple[dict[str, dict], bool]:
+    """Parse a person tag bundle into normalized entries.
+
+    Returns ``(entries, is_json)``. ``is_json`` is False when ``raw`` is not a
+    JSON object, which keeps legacy plain-text tags working.
+    """
+    if not isinstance(raw, str) or not raw.strip().startswith("{"):
+        return {}, False
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}, False
+    if not isinstance(parsed, dict):
+        return {}, False
+    if parsed.get("__mincore_person_tags__") and isinstance(
+        parsed.get("entries"), dict
+    ):
+        parsed = parsed["entries"]
+
+    entries: dict[str, dict] = {}
+    for key, value in parsed.items():
+        if not isinstance(key, str) or not key.strip():
+            continue
+        if isinstance(value, dict) and (
+            "tags" in value or "value" in value or "bool" in value
+        ):
+            tags_text = str(value.get("tags", value.get("value", "")) or "")
+            has_explicit_bool = isinstance(value.get("bool"), bool)
+            bool_value = (
+                value["bool"] if has_explicit_bool else _infer_bool(tags_text)
+            )
+        elif isinstance(value, bool):
+            tags_text = "true" if value else "false"
+            has_explicit_bool = True
+            bool_value = value
+        else:
+            tags_text = "" if value is None else str(value)
+            has_explicit_bool = False
+            bool_value = _infer_bool(tags_text)
+        entries[key] = {
+            "tags": tags_text,
+            "bool": bool_value,
+            "has_explicit_bool": has_explicit_bool,
+        }
+    return entries, True
+
+
+def serialize_person_tag_bundle(entries: dict[str, dict]) -> str:
+    """Serialize normalized entries into a compact JSON bundle string."""
+    if not entries:
+        return ""
+    payload: dict[str, str | dict] = {}
+    for key, entry in entries.items():
+        if entry.get("has_explicit_bool"):
+            payload[key] = {
+                "tags": str(entry.get("tags", "")),
+                "bool": bool(entry.get("bool", False)),
+            }
+        else:
+            payload[key] = str(entry.get("tags", ""))
+    return json.dumps(payload, ensure_ascii=False)
+
+
+# ── Prompt / title helpers ────────────────────────────────────────────────────
+
+def _hidden_prompt(cls) -> dict:
+    """Return the prompt dict from the node's hidden inputs, if available."""
+    hidden = getattr(cls, "hidden", None)
+    prompt = getattr(hidden, "prompt", None)
+    return prompt if isinstance(prompt, dict) else {}
+
+
+def _prompt_node_data(cls, node_id) -> dict:
+    """Return this node's entry from the hidden prompt."""
+    prompt = _hidden_prompt(cls)
+    node = prompt.get(str(node_id))
+    if not isinstance(node, dict):
+        node = prompt.get(node_id)
+    return node if isinstance(node, dict) else {}
+
+
+def _prompt_meta_title(cls, node_id) -> str:
+    """Return the node title stored in the prompt metadata."""
+    meta = _prompt_node_data(cls, node_id).get("_meta")
+    if not isinstance(meta, dict):
+        return ""
+    return str(meta.get("title") or "").strip()
+
+
+def _resolve_category_key(
+    cls,
+    category,
+    node_title,
+    fallback_key: str,
+    default_display_name: str,
+) -> str:
+    """Resolve the category key from explicit input, widget, or node title."""
+    if isinstance(category, str) and category.strip():
+        return category.strip()
+    if isinstance(node_title, str) and node_title.strip():
+        title = node_title.strip()
+        if title != default_display_name:
+            return title
+    unique_id = str(getattr(getattr(cls, "hidden", None), "unique_id", "") or "")
+    meta_title = _prompt_meta_title(cls, unique_id)
+    if meta_title and meta_title != default_display_name:
+        return meta_title
+    return fallback_key
+
+
+# ── Nodes ─────────────────────────────────────────────────────────────────────
+
+class MinCore_PersonTagCategory(io.ComfyNode):
+    """Create a named tag category entry for a character."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="MinCore_PersonTagCategory",
+            display_name=_CATEGORY_DISPLAY_NAME,
+            category="Min-Core",
+            description=(
+                "Create a named tag category entry for a character. Uses the "
+                "node title as the category key unless overridden."
+            ),
+            search_aliases=[
+                "character tag category",
+                "person tag",
+                "pose gallery tag",
+            ],
+            inputs=[
+                io.String.Input(
+                    "tags",
+                    default="",
+                    multiline=True,
+                    tooltip="Tags for this category.",
+                ),
+                io.String.Input(
+                    "category",
+                    default="",
+                    multiline=False,
+                    tooltip=(
+                        "Optional category key override. Leave blank to use "
+                        "this node's title."
+                    ),
+                ),
+                io.String.Input(
+                    "node_title",
+                    default="",
+                    socketless=True,
+                    tooltip=(
+                        "Internal: current node title, synced by the frontend."
+                    ),
+                ),
+            ],
+            outputs=[
+                io.String.Output(
+                    "TAGS",
+                    tooltip="Raw tag text for direct use in prompt workflows.",
+                ),
+                io.String.Output(
+                    "CATEGORY_TAG",
+                    tooltip="JSON category entry for Person Tags Bundle Min.",
+                ),
+            ],
+            hidden=[io.Hidden.unique_id, io.Hidden.prompt],
+        )
+
+    @classmethod
+    def fingerprint_inputs(
+        cls,
+        tags="",
+        category="",
+        node_title="",
+        **kwargs,
+    ):
+        unique_id = str(
+            getattr(getattr(cls, "hidden", None), "unique_id", "") or ""
+        )
+        meta_title = _prompt_meta_title(cls, unique_id)
+        return "\x1f".join(
+            [str(tags), str(category), str(node_title), meta_title]
+        )
+
+    @classmethod
+    def execute(cls, tags="", category="", node_title="") -> io.NodeOutput:
+        tags_text = str(tags or "")
+        key = _resolve_category_key(
+            cls,
+            category,
+            node_title,
+            fallback_key="Tags",
+            default_display_name=_CATEGORY_DISPLAY_NAME,
+        )
+        category_json = json.dumps({key: tags_text}, ensure_ascii=False)
+        return io.NodeOutput(tags_text, category_json)
