@@ -215,11 +215,11 @@ class MinCore_PersonTagCategory(io.ComfyNode):
                     tooltip="Raw tag text for direct use in prompt workflows.",
                 ),
                 io.String.Output(
-                    "CATEGORY_JSON",
-                    tooltip="JSON string of the category entry.",
+                    "CATEGORY",
+                    tooltip="Resolved category key for this entry.",
                 ),
                 io.Dict.Output(
-                    "CATEGORY_ENTRY",
+                    "ENTRY",
                     tooltip=(
                         "Category key/value dictionary for Person Tags "
                         "Bundle Min."
@@ -261,8 +261,7 @@ class MinCore_PersonTagCategory(io.ComfyNode):
             default_display_name=_CATEGORY_DISPLAY_NAME,
         )
         category_entry = {key: tags_text}
-        category_json = json.dumps(category_entry, ensure_ascii=False)
-        return io.NodeOutput(tags_text, category_json, category_entry)
+        return io.NodeOutput(tags_text, key, category_entry)
 
 
 class MinCore_PersonTagSwitch(io.ComfyNode):
@@ -332,11 +331,11 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                     tooltip="The boolean state.",
                 ),
                 io.String.Output(
-                    "CATEGORY_JSON",
-                    tooltip="JSON string of the category entry.",
+                    "CATEGORY",
+                    tooltip="Resolved category key for this entry.",
                 ),
                 io.Dict.Output(
-                    "CATEGORY_ENTRY",
+                    "ENTRY",
                     tooltip=(
                         "Category key/value dictionary for Person Tags "
                         "Bundle Min."
@@ -391,11 +390,10 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
             default_display_name=_SWITCH_DISPLAY_NAME,
         )
         category_entry = {key: {"tags": selected_tags, "bool": bool_value}}
-        category_json = json.dumps(category_entry, ensure_ascii=False)
         return io.NodeOutput(
             selected_tags,
             bool_value,
-            category_json,
+            key,
             category_entry,
         )
 
@@ -431,8 +429,8 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
                     optional=True,
                     tooltip=(
                         "One category entry (key + value) per input. Connect "
-                        "CATEGORY_ENTRY outputs from Person Tag Category Min "
-                        "or Person Tag Switch Min."
+                        "ENTRY outputs from Person Tag Category Min or "
+                        "Person Tag Switch Min."
                     ),
                 ),
             ],
