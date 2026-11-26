@@ -128,14 +128,14 @@ def _prompt_meta_title(cls, node_id) -> str:
 
 def _resolve_category_key(
     cls,
-    category,
+    category_key,
     node_title,
     fallback_key: str,
     default_display_name: str,
 ) -> str:
     """Resolve the category key from explicit input, widget, or node title."""
-    if isinstance(category, str) and category.strip():
-        return category.strip()
+    if isinstance(category_key, str) and category_key.strip():
+        return category_key.strip()
     if isinstance(node_title, str) and node_title.strip():
         title = node_title.strip()
         if title != default_display_name:
@@ -147,18 +147,18 @@ def _resolve_category_key(
     return fallback_key
 
 
-def _ordered_tag_values(values) -> list[tuple[str, object]]:
-    """Return autogrow tag values ordered by their numeric suffix."""
+def _ordered_entry_values(values) -> list[tuple[str, object]]:
+    """Return autogrow category entries ordered by their numeric suffix."""
     if not isinstance(values, dict):
         return []
     indexed: dict[int, object] = {}
     for key, value in values.items():
         leaf = str(key).rsplit(".", 1)[-1]
-        match = re.fullmatch(r"tag_(\d+)", leaf)
+        match = re.fullmatch(r"entry_(\d+)", leaf)
         if match:
             indexed[int(match.group(1))] = value
     return [
-        (f"tag_{index}", indexed[index])
+        (f"entry_{index}", indexed[index])
         for index in sorted(indexed)
         if indexed[index] is not None
     ]
@@ -192,7 +192,7 @@ class MinCore_PersonTagCategory(io.ComfyNode):
                     tooltip="Tags for this category.",
                 ),
                 io.String.Input(
-                    "category",
+                    "category_key",
                     default="",
                     multiline=False,
                     tooltip=(
@@ -215,11 +215,11 @@ class MinCore_PersonTagCategory(io.ComfyNode):
                     tooltip="Raw tag text for direct use in prompt workflows.",
                 ),
                 io.String.Output(
-                    "CATEGORY_TAG",
+                    "CATEGORY_JSON",
                     tooltip="JSON string of the category entry.",
                 ),
                 io.Dict.Output(
-                    "CATEGORY_JSON",
+                    "CATEGORY_ENTRY",
                     tooltip=(
                         "Category key/value dictionary for Person Tags "
                         "Bundle Min."
@@ -233,7 +233,7 @@ class MinCore_PersonTagCategory(io.ComfyNode):
     def fingerprint_inputs(
         cls,
         tags="",
-        category="",
+        category_key="",
         node_title="",
         **kwargs,
     ):
@@ -242,15 +242,20 @@ class MinCore_PersonTagCategory(io.ComfyNode):
         )
         meta_title = _prompt_meta_title(cls, unique_id)
         return "\x1f".join(
-            [str(tags), str(category), str(node_title), meta_title]
+            [str(tags), str(category_key), str(node_title), meta_title]
         )
 
     @classmethod
-    def execute(cls, tags="", category="", node_title="") -> io.NodeOutput:
+    def execute(
+        cls,
+        tags="",
+        category_key="",
+        node_title="",
+    ) -> io.NodeOutput:
         tags_text = str(tags or "")
         key = _resolve_category_key(
             cls,
-            category,
+            category_key,
             node_title,
             fallback_key="Tags",
             default_display_name=_CATEGORY_DISPLAY_NAME,
@@ -271,7 +276,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
             category="Min-Core",
             description=(
                 "Boolean tag switch (e.g. Boy/Girl) that outputs matching "
-                "tags, the boolean state, and a JSON category entry."
+                "tags, the boolean state, and category JSON outputs."
             ),
             search_aliases=[
                 "boy girl switch",
@@ -300,7 +305,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                     tooltip="Tags output when value is False.",
                 ),
                 io.String.Input(
-                    "category",
+                    "category_key",
                     default="",
                     multiline=False,
                     tooltip=(
@@ -327,11 +332,11 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                     tooltip="The boolean state.",
                 ),
                 io.String.Output(
-                    "CATEGORY_TAG",
+                    "CATEGORY_JSON",
                     tooltip="JSON string of the category entry.",
                 ),
                 io.Dict.Output(
-                    "CATEGORY_JSON",
+                    "CATEGORY_ENTRY",
                     tooltip=(
                         "Category key/value dictionary for Person Tags "
                         "Bundle Min."
@@ -347,7 +352,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
         value=True,
         true_tags="1girl",
         false_tags="1boy",
-        category="",
+        category_key="",
         node_title="",
         **kwargs,
     ):
@@ -360,7 +365,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                 str(bool(value)),
                 str(true_tags),
                 str(false_tags),
-                str(category),
+                str(category_key),
                 str(node_title),
                 meta_title,
             ]
@@ -372,7 +377,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
         value=True,
         true_tags="1girl",
         false_tags="1boy",
-        category="",
+        category_key="",
         node_title="",
     ) -> io.NodeOutput:
         bool_value = bool(value)
@@ -380,7 +385,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
         selected_tags = str(selected or "")
         key = _resolve_category_key(
             cls,
-            category,
+            category_key,
             node_title,
             fallback_key="Boy/Girl",
             default_display_name=_SWITCH_DISPLAY_NAME,
@@ -400,9 +405,9 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
 
     @classmethod
     def define_schema(cls) -> io.Schema:
-        tag_template = io.Autogrow.TemplatePrefix(
-            io.Dict.Input("tag", optional=True),
-            prefix="tag_",
+        entry_template = io.Autogrow.TemplatePrefix(
+            io.Dict.Input("entry", optional=True),
+            prefix="entry_",
             min=0,
             max=100,
         )
@@ -421,12 +426,13 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
             ],
             inputs=[
                 io.Autogrow.Input(
-                    "tags",
-                    template=tag_template,
+                    "entries",
+                    template=entry_template,
                     optional=True,
                     tooltip=(
-                        "Connect CATEGORY_JSON outputs from Person Tag "
-                        "Category Min or Person Tag Switch Min."
+                        "One category entry (key + value) per input. Connect "
+                        "CATEGORY_ENTRY outputs from Person Tag Category Min "
+                        "or Person Tag Switch Min."
                     ),
                 ),
             ],
@@ -441,9 +447,9 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, tags=None) -> io.NodeOutput:
+    def execute(cls, entries=None) -> io.NodeOutput:
         combined: dict[str, dict] = {}
-        for _name, value in _ordered_tag_values(tags):
+        for _name, value in _ordered_entry_values(entries):
             if not isinstance(value, dict):
                 continue
             combined.update(_normalize_entries(value))
@@ -482,7 +488,7 @@ class MinCore_PersonTagExtract(io.ComfyNode):
                     ),
                 ),
                 io.String.Input(
-                    "category",
+                    "category_key",
                     default="",
                     multiline=False,
                     tooltip=(
@@ -538,7 +544,7 @@ class MinCore_PersonTagExtract(io.ComfyNode):
     def fingerprint_inputs(
         cls,
         person_tag="",
-        category="",
+        category_key="",
         default_value="",
         node_title="",
         **kwargs,
@@ -550,7 +556,7 @@ class MinCore_PersonTagExtract(io.ComfyNode):
         return "\x1f".join(
             [
                 str(person_tag),
-                str(category),
+                str(category_key),
                 str(default_value),
                 str(node_title),
                 meta_title,
@@ -561,13 +567,13 @@ class MinCore_PersonTagExtract(io.ComfyNode):
     def execute(
         cls,
         person_tag="",
-        category="",
+        category_key="",
         default_value="",
         node_title="",
     ) -> io.NodeOutput:
         target_key = _resolve_category_key(
             cls,
-            category,
+            category_key,
             node_title,
             fallback_key="",
             default_display_name=_EXTRACT_DISPLAY_NAME,
