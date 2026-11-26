@@ -114,50 +114,12 @@ def serialize_person_tag_bundle(entries: dict[str, dict]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
-# ── Prompt / title helpers ────────────────────────────────────────────────────
+# ── Category helpers ──────────────────────────────────────────────────────────
 
-def _hidden_prompt(cls) -> dict:
-    """Return the prompt dict from the node's hidden inputs, if available."""
-    hidden = getattr(cls, "hidden", None)
-    prompt = getattr(hidden, "prompt", None)
-    return prompt if isinstance(prompt, dict) else {}
-
-
-def _prompt_node_data(cls, node_id) -> dict:
-    """Return this node's entry from the hidden prompt."""
-    prompt = _hidden_prompt(cls)
-    node = prompt.get(str(node_id))
-    if not isinstance(node, dict):
-        node = prompt.get(node_id)
-    return node if isinstance(node, dict) else {}
-
-
-def _prompt_meta_title(cls, node_id) -> str:
-    """Return the node title stored in the prompt metadata."""
-    meta = _prompt_node_data(cls, node_id).get("_meta")
-    if not isinstance(meta, dict):
-        return ""
-    return str(meta.get("title") or "").strip()
-
-
-def _resolve_category_key(
-    cls,
-    category_key,
-    node_title,
-    fallback_key: str,
-    default_display_name: str,
-) -> str:
-    """Resolve the category key from explicit input, widget, or node title."""
+def _resolve_category_key(category_key, fallback_key: str) -> str:
+    """Resolve the category key from the explicit input or fallback."""
     if isinstance(category_key, str) and category_key.strip():
         return category_key.strip()
-    if isinstance(node_title, str) and node_title.strip():
-        title = node_title.strip()
-        if title != default_display_name:
-            return title
-    unique_id = str(getattr(getattr(cls, "hidden", None), "unique_id", "") or "")
-    meta_title = _prompt_meta_title(cls, unique_id)
-    if meta_title and meta_title != default_display_name:
-        return meta_title
     return fallback_key
 
 
@@ -190,8 +152,8 @@ class MinCore_PersonTagCategory(io.ComfyNode):
             display_name=_CATEGORY_DISPLAY_NAME,
             category="Min-Core",
             description=(
-                "Create a named tag category entry for a character. Uses the "
-                "node title as the category key unless overridden."
+                "Create a named tag category entry for a character. Leave "
+                "category_key blank to use 'Tags'."
             ),
             search_aliases=[
                 "character tag category",
@@ -210,16 +172,7 @@ class MinCore_PersonTagCategory(io.ComfyNode):
                     default="",
                     multiline=False,
                     tooltip=(
-                        "Optional category key override. Leave blank to use "
-                        "this node's title."
-                    ),
-                ),
-                io.String.Input(
-                    "node_title",
-                    default="",
-                    socketless=True,
-                    tooltip=(
-                        "Internal: current node title, synced by the frontend."
+                        "Category key. Leave blank to use 'Tags'."
                     ),
                 ),
             ],
@@ -240,23 +193,6 @@ class MinCore_PersonTagCategory(io.ComfyNode):
                     ),
                 ),
             ],
-            hidden=[io.Hidden.unique_id, io.Hidden.prompt],
-        )
-
-    @classmethod
-    def fingerprint_inputs(
-        cls,
-        tags="",
-        category_key="",
-        node_title="",
-        **kwargs,
-    ):
-        unique_id = str(
-            getattr(getattr(cls, "hidden", None), "unique_id", "") or ""
-        )
-        meta_title = _prompt_meta_title(cls, unique_id)
-        return "\x1f".join(
-            [str(tags), str(category_key), str(node_title), meta_title]
         )
 
     @classmethod
@@ -264,16 +200,9 @@ class MinCore_PersonTagCategory(io.ComfyNode):
         cls,
         tags="",
         category_key="",
-        node_title="",
     ) -> io.NodeOutput:
         tags_text = _clean_tag_text(tags)
-        key = _resolve_category_key(
-            cls,
-            category_key,
-            node_title,
-            fallback_key="Tags",
-            default_display_name=_CATEGORY_DISPLAY_NAME,
-        )
+        key = _resolve_category_key(category_key, "Tags")
         category_entry = {key: tags_text}
         return io.NodeOutput(tags_text, key, category_entry)
 
@@ -322,16 +251,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                     default="",
                     multiline=False,
                     tooltip=(
-                        "Optional category key override. Leave blank to use "
-                        "this node's title (defaults to 'Boy/Girl')."
-                    ),
-                ),
-                io.String.Input(
-                    "node_title",
-                    default="",
-                    socketless=True,
-                    tooltip=(
-                        "Internal: current node title, synced by the frontend."
+                        "Category key. Leave blank to use 'Boy/Girl'."
                     ),
                 ),
             ],
@@ -356,32 +276,6 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                     ),
                 ),
             ],
-            hidden=[io.Hidden.unique_id, io.Hidden.prompt],
-        )
-
-    @classmethod
-    def fingerprint_inputs(
-        cls,
-        value=True,
-        true_tags="1girl",
-        false_tags="1boy",
-        category_key="",
-        node_title="",
-        **kwargs,
-    ):
-        unique_id = str(
-            getattr(getattr(cls, "hidden", None), "unique_id", "") or ""
-        )
-        meta_title = _prompt_meta_title(cls, unique_id)
-        return "\x1f".join(
-            [
-                str(bool(value)),
-                str(true_tags),
-                str(false_tags),
-                str(category_key),
-                str(node_title),
-                meta_title,
-            ]
         )
 
     @classmethod
@@ -391,18 +285,11 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
         true_tags="1girl",
         false_tags="1boy",
         category_key="",
-        node_title="",
     ) -> io.NodeOutput:
         bool_value = bool(value)
         selected = true_tags if bool_value else false_tags
         selected_tags = _clean_tag_text(selected)
-        key = _resolve_category_key(
-            cls,
-            category_key,
-            node_title,
-            fallback_key="Boy/Girl",
-            default_display_name=_SWITCH_DISPLAY_NAME,
-        )
+        key = _resolve_category_key(category_key, "Boy/Girl")
         category_entry = {key: {"tags": selected_tags, "bool": bool_value}}
         return io.NodeOutput(
             selected_tags,
@@ -480,8 +367,7 @@ class MinCore_PersonTagExtract(io.ComfyNode):
             category="Min-Core",
             description=(
                 "Extract a specific tag category from a person tag JSON "
-                "bundle. Uses the node title as the category key unless "
-                "overridden."
+                "bundle."
             ),
             search_aliases=[
                 "extract person tag",
@@ -503,10 +389,7 @@ class MinCore_PersonTagExtract(io.ComfyNode):
                     "category_key",
                     default="",
                     multiline=False,
-                    tooltip=(
-                        "Category key to extract. Leave blank to use this "
-                        "node's title."
-                    ),
+                    tooltip="Category key to extract.",
                 ),
                 io.String.Input(
                     "default_value",
@@ -515,14 +398,6 @@ class MinCore_PersonTagExtract(io.ComfyNode):
                     tooltip=(
                         "Fallback text returned when the category is not "
                         "present in the bundle."
-                    ),
-                ),
-                io.String.Input(
-                    "node_title",
-                    default="",
-                    socketless=True,
-                    tooltip=(
-                        "Internal: current node title, synced by the frontend."
                     ),
                 ),
             ],
@@ -549,30 +424,6 @@ class MinCore_PersonTagExtract(io.ComfyNode):
                     ),
                 ),
             ],
-            hidden=[io.Hidden.unique_id, io.Hidden.prompt],
-        )
-
-    @classmethod
-    def fingerprint_inputs(
-        cls,
-        person_tag="",
-        category_key="",
-        default_value="",
-        node_title="",
-        **kwargs,
-    ):
-        unique_id = str(
-            getattr(getattr(cls, "hidden", None), "unique_id", "") or ""
-        )
-        meta_title = _prompt_meta_title(cls, unique_id)
-        return "\x1f".join(
-            [
-                str(person_tag),
-                str(category_key),
-                str(default_value),
-                str(node_title),
-                meta_title,
-            ]
         )
 
     @classmethod
@@ -581,15 +432,8 @@ class MinCore_PersonTagExtract(io.ComfyNode):
         person_tag="",
         category_key="",
         default_value="",
-        node_title="",
     ) -> io.NodeOutput:
-        target_key = _resolve_category_key(
-            cls,
-            category_key,
-            node_title,
-            fallback_key="",
-            default_display_name=_EXTRACT_DISPLAY_NAME,
-        )
+        target_key = _resolve_category_key(category_key, "")
         raw_text = str(person_tag or "")
         entries, is_json = parse_person_tag_bundle(raw_text)
 
