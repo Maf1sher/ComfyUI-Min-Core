@@ -14,6 +14,7 @@ from comfy_api.latest import io
 _CATEGORY_DISPLAY_NAME = "Person Tag Category Min"
 _SWITCH_DISPLAY_NAME = "Person Tag Switch Min"
 _BUNDLE_DISPLAY_NAME = "Person Tags Bundle Min"
+_EXTRACT_DISPLAY_NAME = "Person Tag Extract Min"
 
 _TRUE_VALUES = {"true", "1", "yes", "1girl", "girl", "female"}
 
@@ -514,3 +515,157 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
             }
 
         return io.NodeOutput(serialize_person_tag_bundle(combined))
+
+
+class MinCore_PersonTagExtract(io.ComfyNode):
+    """Extract a specific tag category from a person tag bundle."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="MinCore_PersonTagExtract",
+            display_name=_EXTRACT_DISPLAY_NAME,
+            category="Min-Core",
+            description=(
+                "Extract a specific tag category from a person tag JSON "
+                "bundle. Uses the node title as the category key unless "
+                "overridden."
+            ),
+            search_aliases=[
+                "extract person tag",
+                "unpack character tags",
+                "pose gallery extract",
+            ],
+            inputs=[
+                io.String.Input(
+                    "person_tag",
+                    default="",
+                    optional=True,
+                    force_input=True,
+                    tooltip=(
+                        "Person tag JSON bundle (or legacy plain text) for a "
+                        "single character."
+                    ),
+                ),
+                io.String.Input(
+                    "category",
+                    default="",
+                    multiline=False,
+                    tooltip=(
+                        "Category key to extract. Leave blank to use this "
+                        "node's title."
+                    ),
+                ),
+                io.String.Input(
+                    "default_value",
+                    default="",
+                    multiline=True,
+                    tooltip=(
+                        "Fallback text returned when the category is not "
+                        "present in the bundle."
+                    ),
+                ),
+                io.String.Input(
+                    "node_title",
+                    default="",
+                    socketless=True,
+                    tooltip=(
+                        "Internal: current node title, synced by the frontend."
+                    ),
+                ),
+            ],
+            outputs=[
+                io.String.Output(
+                    "TAGS",
+                    tooltip=(
+                        "Extracted tag text for the category, or default_value "
+                        "if missing."
+                    ),
+                ),
+                io.Boolean.Output(
+                    "BOOLEAN",
+                    tooltip=(
+                        "Extracted or inferred boolean value (False when "
+                        "missing)."
+                    ),
+                ),
+                io.Boolean.Output(
+                    "FOUND",
+                    tooltip=(
+                        "True if the category key was present in the person "
+                        "tag data."
+                    ),
+                ),
+            ],
+            hidden=[io.Hidden.unique_id, io.Hidden.prompt],
+        )
+
+    @classmethod
+    def fingerprint_inputs(
+        cls,
+        person_tag="",
+        category="",
+        default_value="",
+        node_title="",
+        **kwargs,
+    ):
+        unique_id = str(
+            getattr(getattr(cls, "hidden", None), "unique_id", "") or ""
+        )
+        meta_title = _prompt_meta_title(cls, unique_id)
+        return "\x1f".join(
+            [
+                str(person_tag),
+                str(category),
+                str(default_value),
+                str(node_title),
+                meta_title,
+            ]
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        person_tag="",
+        category="",
+        default_value="",
+        node_title="",
+    ) -> io.NodeOutput:
+        target_key = _resolve_category_key(
+            cls,
+            category,
+            node_title,
+            fallback_key="",
+            default_display_name=_EXTRACT_DISPLAY_NAME,
+        )
+        raw_text = str(person_tag or "")
+        entries, is_json = parse_person_tag_bundle(raw_text)
+
+        if is_json:
+            entry = entries.get(target_key)
+            if entry is None and target_key.strip():
+                wanted = target_key.strip().casefold()
+                for key, value in entries.items():
+                    if key.strip().casefold() == wanted:
+                        entry = value
+                        break
+            if entry is not None:
+                return io.NodeOutput(
+                    str(entry.get("tags", "")),
+                    bool(entry.get("bool", False)),
+                    True,
+                )
+            fallback = str(default_value or "")
+            return io.NodeOutput(fallback, _infer_bool(fallback), False)
+
+        if raw_text.strip() and target_key.strip().casefold() in {
+            "position",
+            "tags",
+            "person_tag",
+            "*",
+            "",
+        }:
+            return io.NodeOutput(raw_text, _infer_bool(raw_text), True)
+
+        fallback = str(default_value or "")
+        return io.NodeOutput(fallback, _infer_bool(fallback), False)

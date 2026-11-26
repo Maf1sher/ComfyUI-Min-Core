@@ -17,6 +17,7 @@ from .person_tags import (
     MinCore_PersonTagCategory,
     MinCore_PersonTagSwitch,
     MinCore_PersonTagsBundle,
+    MinCore_PersonTagExtract,
 )
 
 NODE_CLASS_LIST = [
@@ -32,4 +33,5 @@ NODE_CLASS_LIST = [
     MinCore_PersonTagCategory,
     MinCore_PersonTagSwitch,
     MinCore_PersonTagsBundle,
+    MinCore_PersonTagExtract,
 ]
