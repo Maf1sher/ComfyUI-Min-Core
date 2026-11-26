@@ -13,6 +13,12 @@ select it and click **Use selected record**. The gallery closes automatically
 after the record is queued for use. Records can be browsed with their image,
 pose, and mask layers.
 
+Person tags can be plain text or categorized JSON bundles from
+[Person Tag Nodes](person_tags.md). When a record contains categorized bundles,
+the details panel groups them by person and category, and search matches
+category names as well as tag text. Gallery tiles use a flattened person-tag
+summary when general tags are empty.
+
 ![Pose Gallery Min gallery window](img/pose_gallery_min_gui.png)
 
 Records are stored locally in `ComfyUI/input/mincore/pose_gallery/` and are not
@@ -26,7 +32,8 @@ installation, copy the gallery data there as well.
 - **masks** — dynamic MASK inputs (`mask_0`, `mask_1`, …).
 - **general_tags** (STRING, optional) — tags for the whole record.
 - **person_tags** — dynamic STRING inputs (`person_tag_0`, `person_tag_1`, …),
-  corresponding to people in the pose JSON.
+  one per person in the pose JSON. Each input accepts plain tag text or a
+  categorized JSON bundle from [Person Tag Nodes](person_tags.md).
 - **output_source** — `inputs` uses connected values; `gallery` uses the selected
   saved record. If none is selected, the node uses connected inputs.
 - **Show Image**, **Show OpenPose**, **Show Masks** — control the node preview
@@ -39,7 +46,8 @@ installation, copy the gallery data there as well.
 - **POSE_JSON** — pose data.
 - **MASKS** — list of masks.
 - **GENERAL_TAGS** — tags for the whole record.
-- **PERSON_TAGS** — list of per-person tags.
+- **PERSON_TAGS** — list of per-person strings. Entries may be plain text or
+  JSON bundles; values are preserved as stored.
 
 When the image or masks are missing, black/zero placeholders keep their outputs
 usable. Missing tag values are returned as empty strings. Masks and person tags
