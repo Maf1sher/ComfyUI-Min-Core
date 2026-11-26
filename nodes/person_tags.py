@@ -21,6 +21,16 @@ _TRUE_VALUES = {"true", "1", "yes", "1girl", "girl", "female"}
 
 # ── Bundle helpers ────────────────────────────────────────────────────────────
 
+def _clean_tag_text(text: str) -> str:
+    """Trim whitespace and normalize commas/newlines in tag text."""
+    parts = []
+    for raw_part in re.split(r"[,\n\r]+", str(text or "")):
+        part = " ".join(raw_part.split())
+        if part:
+            parts.append(part)
+    return ", ".join(parts)
+
+
 def _infer_bool(text: str) -> bool:
     """Infer a boolean state from tag text (e.g. ``1girl`` -> True)."""
     normalized = str(text or "").strip().casefold()
@@ -46,7 +56,9 @@ def _normalize_entries(parsed: dict) -> dict[str, dict]:
         if isinstance(value, dict) and (
             "tags" in value or "value" in value or "bool" in value
         ):
-            tags_text = str(value.get("tags", value.get("value", "")) or "")
+            tags_text = _clean_tag_text(
+                value.get("tags", value.get("value", ""))
+            )
             has_explicit_bool = isinstance(value.get("bool"), bool)
             bool_value = (
                 value["bool"] if has_explicit_bool else _infer_bool(tags_text)
@@ -56,7 +68,9 @@ def _normalize_entries(parsed: dict) -> dict[str, dict]:
             has_explicit_bool = True
             bool_value = value
         else:
-            tags_text = "" if value is None else str(value)
+            tags_text = _clean_tag_text(
+                "" if value is None else str(value)
+            )
             has_explicit_bool = False
             bool_value = _infer_bool(tags_text)
         entries[key] = {
@@ -252,7 +266,7 @@ class MinCore_PersonTagCategory(io.ComfyNode):
         category_key="",
         node_title="",
     ) -> io.NodeOutput:
-        tags_text = str(tags or "")
+        tags_text = _clean_tag_text(tags)
         key = _resolve_category_key(
             cls,
             category_key,
@@ -381,7 +395,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
     ) -> io.NodeOutput:
         bool_value = bool(value)
         selected = true_tags if bool_value else false_tags
-        selected_tags = str(selected or "")
+        selected_tags = _clean_tag_text(selected)
         key = _resolve_category_key(
             cls,
             category_key,
@@ -593,7 +607,7 @@ class MinCore_PersonTagExtract(io.ComfyNode):
                     bool(entry.get("bool", False)),
                     True,
                 )
-            fallback = str(default_value or "")
+            fallback = _clean_tag_text(default_value)
             return io.NodeOutput(fallback, _infer_bool(fallback), False)
 
         if raw_text.strip() and target_key.strip().casefold() in {
@@ -603,7 +617,8 @@ class MinCore_PersonTagExtract(io.ComfyNode):
             "*",
             "",
         }:
-            return io.NodeOutput(raw_text, _infer_bool(raw_text), True)
+            legacy_text = _clean_tag_text(raw_text)
+            return io.NodeOutput(legacy_text, _infer_bool(legacy_text), True)
 
-        fallback = str(default_value or "")
+        fallback = _clean_tag_text(default_value)
         return io.NodeOutput(fallback, _infer_bool(fallback), False)
