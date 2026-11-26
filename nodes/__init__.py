@@ -13,7 +13,10 @@ from .pose_gallery import MinCore_PoseGallery
 from .drag_crop import DragCrop, CropInfoInterpreter
 from .sdxl_unique_tags import MinCore_UniqueSDXLTags
 from .image_compositor import MinCore_ImageCompositor
-from .person_tags import MinCore_PersonTagCategory
+from .person_tags import (
+    MinCore_PersonTagCategory,
+    MinCore_PersonTagSwitch,
+)
 
 NODE_CLASS_LIST = [
     ImageLatch,
@@ -26,4 +29,5 @@ NODE_CLASS_LIST = [
     MinCore_UniqueSDXLTags,
     MinCore_ImageCompositor,
     MinCore_PersonTagCategory,
+    MinCore_PersonTagSwitch,
 ]

@@ -11,6 +11,7 @@ from comfy_api.latest import io
 
 
 _CATEGORY_DISPLAY_NAME = "Person Tag Category Min"
+_SWITCH_DISPLAY_NAME = "Person Tag Switch Min"
 
 _TRUE_VALUES = {"true", "1", "yes", "1girl", "girl", "female"}
 
@@ -224,3 +225,128 @@ class MinCore_PersonTagCategory(io.ComfyNode):
         )
         category_json = json.dumps({key: tags_text}, ensure_ascii=False)
         return io.NodeOutput(tags_text, category_json)
+
+
+class MinCore_PersonTagSwitch(io.ComfyNode):
+    """Boolean tag switch (e.g. Boy/Girl) with tags and JSON outputs."""
+
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="MinCore_PersonTagSwitch",
+            display_name=_SWITCH_DISPLAY_NAME,
+            category="Min-Core",
+            description=(
+                "Boolean tag switch (e.g. Boy/Girl) that outputs matching "
+                "tags, the boolean state, and a JSON category entry."
+            ),
+            search_aliases=[
+                "boy girl switch",
+                "gender tag switch",
+                "person tag bool",
+            ],
+            inputs=[
+                io.Boolean.Input(
+                    "value",
+                    default=True,
+                    tooltip=(
+                        "Selects true_tags when enabled or false_tags when "
+                        "disabled."
+                    ),
+                ),
+                io.String.Input(
+                    "true_tags",
+                    default="1girl",
+                    multiline=False,
+                    tooltip="Tags output when value is True.",
+                ),
+                io.String.Input(
+                    "false_tags",
+                    default="1boy",
+                    multiline=False,
+                    tooltip="Tags output when value is False.",
+                ),
+                io.String.Input(
+                    "category",
+                    default="",
+                    multiline=False,
+                    tooltip=(
+                        "Optional category key override. Leave blank to use "
+                        "this node's title (defaults to 'Boy/Girl')."
+                    ),
+                ),
+                io.String.Input(
+                    "node_title",
+                    default="",
+                    socketless=True,
+                    tooltip=(
+                        "Internal: current node title, synced by the frontend."
+                    ),
+                ),
+            ],
+            outputs=[
+                io.String.Output(
+                    "TAGS",
+                    tooltip="Selected tags based on the boolean value.",
+                ),
+                io.Boolean.Output(
+                    "BOOLEAN",
+                    tooltip="The boolean state.",
+                ),
+                io.String.Output(
+                    "CATEGORY_TAG",
+                    tooltip="JSON category entry for Person Tags Bundle Min.",
+                ),
+            ],
+            hidden=[io.Hidden.unique_id, io.Hidden.prompt],
+        )
+
+    @classmethod
+    def fingerprint_inputs(
+        cls,
+        value=True,
+        true_tags="1girl",
+        false_tags="1boy",
+        category="",
+        node_title="",
+        **kwargs,
+    ):
+        unique_id = str(
+            getattr(getattr(cls, "hidden", None), "unique_id", "") or ""
+        )
+        meta_title = _prompt_meta_title(cls, unique_id)
+        return "\x1f".join(
+            [
+                str(bool(value)),
+                str(true_tags),
+                str(false_tags),
+                str(category),
+                str(node_title),
+                meta_title,
+            ]
+        )
+
+    @classmethod
+    def execute(
+        cls,
+        value=True,
+        true_tags="1girl",
+        false_tags="1boy",
+        category="",
+        node_title="",
+    ) -> io.NodeOutput:
+        bool_value = bool(value)
+        selected = true_tags if bool_value else false_tags
+        selected_tags = str(selected or "")
+        key = _resolve_category_key(
+            cls,
+            category,
+            node_title,
+            fallback_key="Boy/Girl",
+            default_display_name=_SWITCH_DISPLAY_NAME,
+        )
+        category_json = json.dumps(
+            {key: {"tags": selected_tags, "bool": bool_value}},
+            ensure_ascii=False,
+        )
+        return io.NodeOutput(selected_tags, bool_value, category_json)
