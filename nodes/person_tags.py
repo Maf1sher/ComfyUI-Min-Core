@@ -162,18 +162,18 @@ class MinCore_PersonTagCategory(io.ComfyNode):
             ],
             inputs=[
                 io.String.Input(
-                    "tags",
-                    default="",
-                    multiline=True,
-                    tooltip="Tags for this category.",
-                ),
-                io.String.Input(
                     "category_key",
                     default="",
                     multiline=False,
                     tooltip=(
                         "Category key. Leave blank to use 'Tags'."
                     ),
+                ),
+                io.String.Input(
+                    "tags",
+                    default="",
+                    multiline=True,
+                    tooltip="Tags for this category.",
                 ),
             ],
             outputs=[
@@ -198,8 +198,8 @@ class MinCore_PersonTagCategory(io.ComfyNode):
     @classmethod
     def execute(
         cls,
-        tags="",
         category_key="",
+        tags="",
     ) -> io.NodeOutput:
         tags_text = _clean_tag_text(tags)
         key = _resolve_category_key(category_key, "Tags")
