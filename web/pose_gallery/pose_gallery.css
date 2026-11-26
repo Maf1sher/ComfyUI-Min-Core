@@ -1315,6 +1315,25 @@
     line-height: 1.4;
 }
 
+.mcore-pg-gallery .mcore-pg-person-group {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--mcore-pg-border) 65%, transparent);
+}
+
+.mcore-pg-gallery .mcore-pg-person-group-header {
+    padding: 2px 2px 4px;
+    color: var(--mcore-pg-text);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+.mcore-pg-gallery .mcore-pg-person-category-row {
+    padding-left: 8px;
+}
+
 .mcore-pg-gallery .mcore-pg-gallery-details-content[hidden],
 .mcore-pg-gallery .mcore-pg-gallery-details-empty[hidden] {
     display: none;

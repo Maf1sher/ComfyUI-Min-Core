@@ -1,5 +1,6 @@
 import {
     drawRecordThumbnail,
+    parsePersonTagEntry,
     PREVIEW_LINE_WIDTH_MAX,
     PREVIEW_LINE_WIDTH_MIN,
     PREVIEW_LINE_WIDTH_STEP,
@@ -274,10 +275,20 @@ function normalizeSearch(value) {
     return String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim();
 }
 
+function personTagSearchText(personTags) {
+    return (Array.isArray(personTags) ? personTags : []).map((tag) => {
+        const parsed = parsePersonTagEntry(tag);
+        if (!parsed.isCategorized) return parsed.text;
+        return parsed.categories
+            .map((entry) => `${entry.category} ${entry.tags}`)
+            .join(" ");
+    }).join(" ");
+}
+
 function recordSearchText(record) {
     if (!RECORD_SEARCH_TEXT.has(record)) {
         RECORD_SEARCH_TEXT.set(record, normalizeSearch(
-            `${record.name} ${record.general_tags} ${(record.person_tags || []).join(" ")}`,
+            `${record.name} ${record.general_tags} ${personTagSearchText(record.person_tags)}`,
         ));
     }
     return RECORD_SEARCH_TEXT.get(record);
@@ -419,7 +430,11 @@ export function renderRecords(state, { onSelect, onRetry, onPageChange, onSelect
             metaMasks.textContent = `${maskCount} mask${maskCount === 1 ? "" : "s"}`;
             const metaTags = document.createElement("div");
             metaTags.className = "mcore-pg-gallery-item-meta-kp";
-            metaTags.textContent = record.general_tags || (record.person_tags || []).filter(Boolean).join(", ") || "No tags";
+            const personTagsSummary = (Array.isArray(record.person_tags) ? record.person_tags : [])
+                .map((tag) => parsePersonTagEntry(tag).text)
+                .filter(Boolean)
+                .join(", ");
+            metaTags.textContent = record.general_tags || personTagsSummary || "No tags";
             meta.append(metaName, metaDate, metaMasks, metaTags);
             previewButton.append(imageFrame, title, meta);
             item.append(selectInput, previewButton);

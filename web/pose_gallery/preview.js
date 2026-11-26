@@ -604,6 +604,56 @@ function renderPreviewToCanvas(state, canvas) {
     if (maskCanvas) context.drawImage(maskCanvas, 0, 0);
 }
 
+export function parsePersonTagEntry(rawTag) {
+    const fallback = { isCategorized: false, text: "", categories: [] };
+    if (typeof rawTag !== "string" || !rawTag.trim()) return fallback;
+
+    const raw = rawTag.trim();
+    if (!raw.startsWith("{")) return { ...fallback, text: raw };
+
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    } catch (_error) {
+        return { ...fallback, text: raw };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ...fallback, text: raw };
+    }
+
+    const entries = parsed.__mincore_person_tags__ && parsed.entries
+        && typeof parsed.entries === "object" && !Array.isArray(parsed.entries)
+        ? parsed.entries
+        : parsed;
+
+    const categories = [];
+    for (const [key, value] of Object.entries(entries)) {
+        const category = String(key ?? "").trim();
+        if (!category) continue;
+
+        let tags = "";
+        let bool = null;
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+            tags = String(value.tags ?? value.value ?? "").trim();
+            if (typeof value.bool === "boolean") bool = value.bool;
+        } else if (typeof value === "boolean") {
+            tags = value ? "true" : "false";
+            bool = value;
+        } else {
+            tags = String(value ?? "").trim();
+        }
+
+        if (!tags && bool === null) continue;
+        categories.push({ category, tags, bool });
+    }
+
+    return {
+        isCategorized: true,
+        text: categories.map((item) => item.tags).filter(Boolean).join(", "),
+        categories,
+    };
+}
+
 export function updateRecordDetails(state, record) {
     const empty = state.root.querySelector('[data-role="details-empty"]');
     const details = state.root.querySelector('[data-role="details"]');
@@ -645,18 +695,50 @@ export function updateRecordDetails(state, record) {
     const personTagsContainer = state.root.querySelector('[data-role="person-tags-row"]');
     personTagsContainer.replaceChildren();
     personTags.forEach((tag, index) => {
-        const row = document.createElement("div");
-        row.className = "mcore-pg-gallery-details-row mcore-pg-person-tag-row";
+        const parsed = parsePersonTagEntry(tag);
+        if (!parsed.isCategorized) {
+            const row = document.createElement("div");
+            row.className = "mcore-pg-gallery-details-row mcore-pg-person-tag-row";
 
-        const label = document.createElement("span");
-        label.textContent = `Person ${index + 1} tags`;
+            const label = document.createElement("span");
+            label.textContent = `Person ${index + 1} tags`;
 
-        const value = document.createElement("strong");
-        value.className = "mcore-pg-details-tags";
-        value.textContent = tag == null || String(tag).trim() === "" ? "-" : String(tag);
+            const value = document.createElement("strong");
+            value.className = "mcore-pg-details-tags";
+            value.textContent = parsed.text || "-";
 
-        row.append(label, value);
-        personTagsContainer.appendChild(row);
+            row.append(label, value);
+            personTagsContainer.appendChild(row);
+            return;
+        }
+
+        const group = document.createElement("div");
+        group.className = "mcore-pg-person-group";
+
+        const header = document.createElement("div");
+        header.className = "mcore-pg-person-group-header";
+        header.textContent = `Person ${index + 1}`;
+        group.appendChild(header);
+
+        const categories = parsed.categories.length
+            ? parsed.categories
+            : [{ category: "Tags", tags: "", bool: null }];
+        for (const entry of categories) {
+            const row = document.createElement("div");
+            row.className = "mcore-pg-gallery-details-row mcore-pg-person-category-row";
+
+            const label = document.createElement("span");
+            label.textContent = entry.category;
+
+            const value = document.createElement("strong");
+            value.className = "mcore-pg-details-tags";
+            value.textContent = entry.tags
+                || (entry.bool === true ? "On" : entry.bool === false ? "Off" : "-");
+
+            row.append(label, value);
+            group.appendChild(row);
+        }
+        personTagsContainer.appendChild(group);
     });
     personTagsContainer.hidden = !personTags.length;
 }
