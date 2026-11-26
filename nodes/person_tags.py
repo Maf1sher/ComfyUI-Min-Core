@@ -450,16 +450,6 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
                 "pose gallery person",
             ],
             inputs=[
-                io.String.Input(
-                    "base_person_tag",
-                    default="",
-                    optional=True,
-                    force_input=True,
-                    tooltip=(
-                        "Optional existing person tag JSON bundle to merge "
-                        "with or override."
-                    ),
-                ),
                 io.Autogrow.Input(
                     "tags",
                     template=tag_template,
@@ -481,20 +471,8 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, base_person_tag=None, tags=None) -> io.NodeOutput:
+    def execute(cls, tags=None) -> io.NodeOutput:
         combined: dict[str, dict] = {}
-
-        base_text = str(base_person_tag or "")
-        if base_text.strip():
-            entries, is_json = parse_person_tag_bundle(base_text)
-            if is_json:
-                combined.update(entries)
-            else:
-                combined["Position"] = {
-                    "tags": base_text,
-                    "bool": _infer_bool(base_text),
-                    "has_explicit_bool": False,
-                }
 
         node_id = str(
             getattr(getattr(cls, "hidden", None), "unique_id", "") or ""
