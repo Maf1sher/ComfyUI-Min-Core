@@ -391,29 +391,13 @@ class MinCore_PersonTagExtract(io.ComfyNode):
                     multiline=False,
                     tooltip="Category key to extract.",
                 ),
-                io.String.Input(
-                    "default_value",
-                    default="",
-                    multiline=True,
-                    tooltip=(
-                        "Fallback text returned when the category is not "
-                        "present in the bundle."
-                    ),
-                ),
             ],
             outputs=[
                 io.String.Output(
                     "TAGS",
                     tooltip=(
-                        "Extracted tag text for the category, or default_value "
-                        "if missing."
-                    ),
-                ),
-                io.Boolean.Output(
-                    "BOOLEAN",
-                    tooltip=(
-                        "Extracted or inferred boolean value (False when "
-                        "missing)."
+                        "Extracted tag text for the category, or an empty "
+                        "string when missing."
                     ),
                 ),
                 io.Boolean.Output(
@@ -431,7 +415,6 @@ class MinCore_PersonTagExtract(io.ComfyNode):
         cls,
         person_tag="",
         category_key="",
-        default_value="",
     ) -> io.NodeOutput:
         target_key = _resolve_category_key(category_key, "")
         raw_text = str(person_tag or "")
@@ -446,13 +429,8 @@ class MinCore_PersonTagExtract(io.ComfyNode):
                         entry = value
                         break
             if entry is not None:
-                return io.NodeOutput(
-                    str(entry.get("tags", "")),
-                    bool(entry.get("bool", False)),
-                    True,
-                )
-            fallback = _clean_tag_text(default_value)
-            return io.NodeOutput(fallback, _infer_bool(fallback), False)
+                return io.NodeOutput(str(entry.get("tags", "")), True)
+            return io.NodeOutput("", False)
 
         if raw_text.strip() and target_key.strip().casefold() in {
             "position",
@@ -461,8 +439,6 @@ class MinCore_PersonTagExtract(io.ComfyNode):
             "*",
             "",
         }:
-            legacy_text = _clean_tag_text(raw_text)
-            return io.NodeOutput(legacy_text, _infer_bool(legacy_text), True)
+            return io.NodeOutput(_clean_tag_text(raw_text), True)
 
-        fallback = _clean_tag_text(default_value)
-        return io.NodeOutput(fallback, _infer_bool(fallback), False)
+        return io.NodeOutput("", False)
