@@ -14,6 +14,7 @@ from PIL import Image as PILImage
 
 import folder_paths
 from ..openpose_studio import count_pose_people, render_pose_image
+from ..person_tags import parse_person_tag_bundle
 
 
 __all__ = [
@@ -43,6 +44,14 @@ _RECORD_ID = re.compile(r"^[0-9a-f]{32}$")
 _COLLECTION_ID = re.compile(r"^(default|[0-9a-f]{32})$")
 
 
+def _normalize_tag_list(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, list):
+        return [str(item) for item in value if isinstance(item, str)]
+    return []
+
+
 class Collection(TypedDict):
     id: str
     name: str
@@ -55,7 +64,7 @@ class RecordManifest(TypedDict, total=False):
     created: str
     pose_json: str
     pose_person_count: int | None
-    general_tags: str
+    general_tags: list[str]
     person_tags: list[str]
     mask_count: int
     has_image: bool
@@ -67,7 +76,7 @@ class RecordSummary(TypedDict):
     id: str
     name: str
     collection_id: str
-    general_tags: str
+    general_tags: list[str]
     person_tags: list[str]
     mask_count: int
     has_image: bool
@@ -249,6 +258,9 @@ def read_manifest(record_id: str) -> RecordManifest | None:
         manifest = json.load(file)
     if not isinstance(manifest, dict) or manifest.get("id") != record_id:
         return None
+    # Older records stored general_tags as one plain string.
+    manifest["general_tags"] = _normalize_tag_list(manifest.get("general_tags"))
+    manifest["person_tags"] = _normalize_tag_list(manifest.get("person_tags"))
     return manifest
 
 
@@ -351,7 +363,7 @@ def list_records(collection_id: str | None = None) -> list[RecordSummary]:
             "id": entry.name,
             "name": str(manifest.get("name", "")),
             "collection_id": manifest.get("collection_id", "default"),
-            "general_tags": str(manifest.get("general_tags", "")),
+            "general_tags": manifest.get("general_tags", []),
             "person_tags": manifest.get("person_tags", []),
             "mask_count": int(manifest.get("mask_count", 0)),
             "has_image": (
@@ -400,7 +412,7 @@ def save_record(
     image: torch.Tensor | None,
     pose_json: str,
     masks: list[torch.Tensor],
-    general_tags: str,
+    general_tags: list[str],
     person_tags: list[str],
 ) -> RecordManifest:
     collection = find_collection(collection_id)
@@ -410,6 +422,23 @@ def save_record(
         raise ValueError("Pose Gallery: IMAGE input must be a valid IMAGE tensor.")
     if not isinstance(masks, list) or any(not is_valid_mask(mask) for mask in masks):
         raise ValueError("Pose Gallery: MASK inputs must be non-empty 2D, 3D, or 4D tensors.")
+
+    if isinstance(general_tags, str):
+        general_tags = [general_tags]
+    elif not isinstance(general_tags, list):
+        raise ValueError("Pose Gallery: general_tags must be a list of JSON tag bundles.")
+    if any(not isinstance(tag, str) for tag in general_tags):
+        raise ValueError("Pose Gallery: general_tags must contain only text bundles.")
+    general_tags = [tag.strip() for tag in general_tags if tag.strip()]
+    if len(general_tags) > 1:
+        raise ValueError("Pose Gallery: general_tags accepts a single tag bundle.")
+    for tag in general_tags:
+        _entries, is_json = parse_person_tag_bundle(tag)
+        if not is_json:
+            raise ValueError(
+                "Pose Gallery: general_tags must be a JSON tag bundle "
+                "(for example from Person Tags Bundle Min)."
+            )
 
     record_id = uuid.uuid4().hex
     directory = record_dir(record_id)

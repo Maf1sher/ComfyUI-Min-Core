@@ -5,6 +5,7 @@ import { applyPanelLayout, bindPanelEvents } from "./pose_gallery/panel_events.j
 import { getNodeLayerSettings, saveNodeLayerSettings } from "./pose_gallery/layer_settings.js";
 import {
     getStoredPreviewLineWidth,
+    normalizeTagList,
     resizePreviewCanvas,
     setPreviewLineWidth,
     setPreviewSource,
@@ -640,7 +641,7 @@ function showCurrentState(state, preview, preservePreviewRecordId = false) {
         pose: preview.pose,
         pose_json: preview.pose_json,
         masks: preview.masks || [],
-        general_tags: preview.general_tags || "",
+        general_tags: normalizeTagList(preview.general_tags),
         person_tags: preview.person_tags || [],
         record: preview.source === "inputs" ? currentInputsDetails(preview) : null,
     });
@@ -656,7 +657,7 @@ function showRecord(state, record) {
         pose: record.assets.pose,
         pose_json: record.pose_json,
         masks: record.assets.masks || [],
-        general_tags: record.general_tags,
+        general_tags: normalizeTagList(record.general_tags),
         person_tags: record.person_tags || [],
         record,
     });
@@ -693,7 +694,7 @@ function currentInputsDetails(preview) {
         mask_count: Number.isFinite(Number(preview.mask_count))
             ? Number(preview.mask_count)
             : (preview.masks || []).length,
-        general_tags: preview.general_tags || "",
+        general_tags: normalizeTagList(preview.general_tags),
         person_tags: preview.person_tags || [],
         pose_person_count: preview.pose_person_count,
         person_tag_mismatch: preview.person_tag_mismatch,
@@ -709,7 +710,7 @@ function showCurrentInputs(state, preview) {
         pose: preview.pose,
         pose_json: preview.pose_json,
         masks: preview.masks || [],
-        general_tags: preview.general_tags || "",
+        general_tags: normalizeTagList(preview.general_tags),
         person_tags: preview.person_tags || [],
         record: currentInputsDetails(preview),
     });

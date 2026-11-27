@@ -1,6 +1,7 @@
 import {
     drawRecordThumbnail,
-    parsePersonTagEntry,
+    normalizeTagList,
+    parseTagEntry,
     PREVIEW_LINE_WIDTH_MAX,
     PREVIEW_LINE_WIDTH_MIN,
     PREVIEW_LINE_WIDTH_STEP,
@@ -56,7 +57,7 @@ export function buildGalleryHtml(headingId) {
                             <div class="mcore-pg-gallery-details-row"><span>Saved</span><strong data-detail="created"></strong></div>
                             <div class="mcore-pg-gallery-details-row"><span>Size</span><strong data-detail="resolution"></strong></div>
                             <div class="mcore-pg-gallery-details-row"><span>Masks</span><strong data-detail="masks"></strong></div>
-                            <div class="mcore-pg-gallery-details-row"><span>General tags</span><strong class="mcore-pg-details-tags" data-detail="general-tags"></strong></div>
+                            <div data-role="general-tags-row" hidden></div>
                             <div data-role="person-tags-row" hidden></div>
                             <div class="mcore-pg-person-tags-warning" data-role="person-tags-warning" role="status" hidden>Person-tag slots do not match the number of people in pose JSON.</div>
                         </div>
@@ -275,9 +276,9 @@ function normalizeSearch(value) {
     return String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim();
 }
 
-function personTagSearchText(personTags) {
-    return (Array.isArray(personTags) ? personTags : []).map((tag) => {
-        const parsed = parsePersonTagEntry(tag);
+function tagSearchText(tags) {
+    return normalizeTagList(tags).map((tag) => {
+        const parsed = parseTagEntry(tag);
         if (!parsed.isCategorized) return parsed.text;
         return parsed.categories
             .map((entry) => `${entry.category} ${entry.tags}`)
@@ -285,10 +286,17 @@ function personTagSearchText(personTags) {
     }).join(" ");
 }
 
+function tagSummary(tags) {
+    return normalizeTagList(tags)
+        .map((tag) => parseTagEntry(tag).text)
+        .filter(Boolean)
+        .join(", ");
+}
+
 function recordSearchText(record) {
     if (!RECORD_SEARCH_TEXT.has(record)) {
         RECORD_SEARCH_TEXT.set(record, normalizeSearch(
-            `${record.name} ${record.general_tags} ${personTagSearchText(record.person_tags)}`,
+            `${record.name} ${tagSearchText(record.general_tags)} ${tagSearchText(record.person_tags)}`,
         ));
     }
     return RECORD_SEARCH_TEXT.get(record);
@@ -430,11 +438,9 @@ export function renderRecords(state, { onSelect, onRetry, onPageChange, onSelect
             metaMasks.textContent = `${maskCount} mask${maskCount === 1 ? "" : "s"}`;
             const metaTags = document.createElement("div");
             metaTags.className = "mcore-pg-gallery-item-meta-kp";
-            const personTagsSummary = (Array.isArray(record.person_tags) ? record.person_tags : [])
-                .map((tag) => parsePersonTagEntry(tag).text)
-                .filter(Boolean)
-                .join(", ");
-            metaTags.textContent = record.general_tags || personTagsSummary || "No tags";
+            const generalTagsSummary = tagSummary(record.general_tags);
+            const personTagsSummary = tagSummary(record.person_tags);
+            metaTags.textContent = generalTagsSummary || personTagsSummary || "No tags";
             meta.append(metaName, metaDate, metaMasks, metaTags);
             previewButton.append(imageFrame, title, meta);
             item.append(selectInput, previewButton);

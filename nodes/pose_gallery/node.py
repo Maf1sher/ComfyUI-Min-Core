@@ -1,5 +1,6 @@
 """Pose Gallery Min: persist and browse complete image/pose/mask/tag records."""
 
+import json
 import os
 import re
 
@@ -82,6 +83,25 @@ def _connected_prompt_inputs(cls, node_id: str) -> dict:
     }
 
 
+def _general_tags_items(value) -> list[str]:
+    if isinstance(value, (str, dict)):
+        values = [value]
+    elif isinstance(value, list):
+        values = [item for item in value if isinstance(item, (str, dict))]
+    else:
+        return []
+
+    items = []
+    for item in values:
+        if isinstance(item, dict):
+            items.append(json.dumps(item, ensure_ascii=False))
+            continue
+        item = item.strip()
+        if item:
+            items.append(item)
+    return items
+
+
 def _dynamic_value(values, input_name: str):
     if input_name in ("image", "pose_json", "general_tags"):
         return values.get(input_name)
@@ -136,8 +156,20 @@ class MinCore_PoseGallery(io.ComfyNode):
                                 tooltip="Pose JSON. The OpenPose preview is generated from this value."),
                 io.Autogrow.Input("masks", template=mask_template, optional=True,
                                   tooltip="One optional MASK input per person/layer."),
-                io.String.Input("general_tags", default="", optional=True, lazy=True, force_input=True,
-                                tooltip="Tags describing the complete image/pose record."),
+                io.MultiType.Input(
+                    io.String.Input(
+                        "general_tags",
+                        default="",
+                        optional=True,
+                        lazy=True,
+                        force_input=True,
+                        tooltip=(
+                            "JSON tag bundle (STRING) or tag dictionary (DICT) for the whole "
+                            "record. Use Person Tags Bundle Min for arbitrary keys."
+                        ),
+                    ),
+                    [io.Dict],
+                ),
                 io.Autogrow.Input("person_tags", template=person_tag_template, optional=True,
                                   tooltip="Dynamic tags for each person, in pose JSON order."),
                 io.Boolean.Input(
@@ -183,7 +215,10 @@ class MinCore_PoseGallery(io.ComfyNode):
                     tooltip="Masks as a list, or one zero-valued placeholder mask when none are available.",
                     is_output_list=True,
                 ),
-                io.String.Output("GENERAL_TAGS", tooltip="General tags."),
+                io.String.Output(
+                    "GENERAL_TAGS",
+                    tooltip="Whole-record JSON tag bundle, or legacy plain text.",
+                ),
                 io.String.Output(
                     "PERSON_TAGS",
                     tooltip="Per-person tags, or one empty placeholder when none are configured.",
@@ -269,6 +304,7 @@ class MinCore_PoseGallery(io.ComfyNode):
         input_pose_json = pose_json
         input_masks = masks
         input_general_tags = general_tags
+        input_general_tags_items = _general_tags_items(input_general_tags)
         input_person_tags = person_tags
 
         if output_source == "gallery" and not gallery_record_id:
@@ -277,16 +313,17 @@ class MinCore_PoseGallery(io.ComfyNode):
         if output_source == "gallery":
             manifest, image, masks_out = gallery_store.load_record(gallery_record_id)
             pose_json = str(manifest.get("pose_json", ""))
-            general_tags = str(manifest.get("general_tags", ""))
+            general_tags_out = _general_tags_items(manifest.get("general_tags"))
             person_tags_out = [str(tag) for tag in manifest.get("person_tags", [])]
         else:
             if not isinstance(pose_json, str):
                 pose_json = str(pose_json or "")
-            general_tags = general_tags if isinstance(general_tags, str) else str(general_tags or "")
+            general_tags_out = _general_tags_items(general_tags)
             masks_out = _ordered_masks(masks)
             person_tags_out = [
                 str(value or "") for value in _ordered_values(person_tags, "person_tag_")
             ]
+        general_tags = general_tags_out[0] if general_tags_out else ""
 
         pose_person_count = count_pose_people(pose_json)
         person_tag_mismatch = (
@@ -323,7 +360,7 @@ class MinCore_PoseGallery(io.ComfyNode):
                 input_image,
                 input_pose_json if isinstance(input_pose_json, str) else str(input_pose_json or ""),
                 _ordered_masks(input_masks),
-                input_general_tags if isinstance(input_general_tags, str) else str(input_general_tags or ""),
+                input_general_tags_items,
                 [
                     str(value or "") for value in _ordered_values(input_person_tags, "person_tag_")
                 ],
@@ -341,9 +378,7 @@ class MinCore_PoseGallery(io.ComfyNode):
             current_person_tags = [
                 str(value or "") for value in _ordered_values(input_person_tags, "person_tag_")
             ]
-            current_general_tags = (
-                input_general_tags if isinstance(input_general_tags, str) else str(input_general_tags or "")
-            )
+            current_general_tags = input_general_tags_items
             current_pose_image = torch.from_numpy(render_pose_image(current_pose_json)).unsqueeze(0)
             current_pose_person_count = count_pose_people(current_pose_json)
             current_preview = gallery_preview.save_temp_preview(
@@ -384,7 +419,7 @@ class MinCore_PoseGallery(io.ComfyNode):
             "pose": preview["pose"],
             "masks": preview["masks"],
             "pose_json": pose_json,
-            "general_tags": general_tags,
+            "general_tags": general_tags_out,
             "person_tags": person_tags_out,
             "pose_person_count": pose_person_count,
             "person_tag_mismatch": person_tag_mismatch,

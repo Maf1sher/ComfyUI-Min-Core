@@ -7,7 +7,7 @@ export interface GalleryRecordSummary {
     id: string;
     name: string;
     collection_id: string;
-    general_tags: string;
+    general_tags: string[];
     person_tags: string[];
     mask_count: number;
     has_image: boolean;
