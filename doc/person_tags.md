@@ -8,8 +8,9 @@ and `Appearance`. Plain text tags remain supported for older records.
 Create categories with **Person Tag Category Min** or **Person Tag Switch Min**,
 connect their **ENTRY** outputs to **Person Tags Bundle Min**, then connect the
 bundle's **PERSON_TAG** output to `person_tag_0`, `person_tag_1`, … in Pose
-Gallery Min. Use **Person Tag Extract Min** when a later node needs one category
-as text or a boolean.
+Gallery Min. The same output can be connected to `general_tags` to describe the
+whole record. Use **Person Tag Extract Min** when a later node needs one
+category as text or a boolean.
 
 Tag and category text is trimmed. Commas and line breaks in tag text are
 normalized to `, `.
@@ -85,7 +86,7 @@ Gallery Min.
 
 - **PERSON_TAG** (STRING) — A JSON object containing all connected categories,
   or an empty string when no entries are connected. Connect it to
-  `person_tag_0`, `person_tag_1`, … in Pose Gallery Min.
+  `person_tag_0`, `person_tag_1`, … or to `general_tags` in Pose Gallery Min.
 
 For example, connecting `Boy/Girl`, `Character`, and `Appearance` entries
 produces:
