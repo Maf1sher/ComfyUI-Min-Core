@@ -10,7 +10,7 @@ connect their **ENTRY** outputs to **Person Tags Bundle Min**, then connect the
 bundle's **PERSON_TAG** output to `person_tag_0`, `person_tag_1`, … in Pose
 Gallery Min. The same output can be connected to `general_tags` to describe the
 whole record. Use **Person Tag Extract Min** when a later node needs one
-category as text or a boolean.
+category as text.
 
 Tag and category text is trimmed. Commas and line breaks in tag text are
 normalized to `, `.
@@ -111,7 +111,7 @@ input in Pose Gallery Min.
 ![Person Tag Extract Min node in ComfyUI](img/person_tag_extract_node.png)
 
 Reads one category from a person tag bundle. Use it when a later node needs only
-the tags or boolean from a specific category.
+the tags from a specific category.
 
 ### Inputs
 
@@ -119,25 +119,18 @@ the tags or boolean from a specific category.
   or legacy plain tag text.
 - **category_key** (STRING, default: `""`) — Category to read. Matching is
   exact first, then case-insensitive.
-- **default_value** (STRING) — Text returned when the category is missing.
 
 ### Outputs
 
-- **TAGS** (STRING) — The category's tag text, or **default_value** when the
+- **TAGS** (STRING) — The category's tag text, or an empty string when the
   category is missing.
-- **BOOLEAN** (BOOLEAN) — The stored boolean for the category. When the input is
-  text or the category is missing, it is inferred from the returned text.
 - **FOUND** (BOOLEAN) — `true` when the category was found in the bundle or
   legacy text was accepted; otherwise `false`.
 
 For legacy records, **person_tag** may be plain text instead of JSON. Leave
 **category_key** empty, or use `Position`, `Tags`, `person_tag`, or `*`, to
-return the whole text. With another category key, the node returns
-**default_value** and **FOUND** is `false`.
-
-Boolean inference treats values such as `true`, `1`, `yes`, `1girl`, `girl`, and
-`female` as true. It also treats a comma-separated part equal to `1girl` as true
-when no part is `1boy`.
+return the whole text. With another category key, **TAGS** is empty and
+**FOUND** is `false`.
 
 ## Example workflow
 

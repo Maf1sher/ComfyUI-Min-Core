@@ -14,7 +14,7 @@ Below is the list of nodes included in this package. For a detailed description 
 * **[Person Tag Category Min](doc/person_tags.md)** — Creates one named tag category and outputs its cleaned tags, resolved category key, and a dictionary entry for bundling.
 * **[Person Tag Switch Min](doc/person_tags.md)** — A boolean tag switch for categories such as Boy/Girl, with selected tags, the boolean state, and a dictionary entry for bundling.
 * **[Person Tags Bundle Min](doc/person_tags.md)** — Combines category entries for one character into a JSON bundle for Pose Gallery Min.
-* **[Person Tag Extract Min](doc/person_tags.md)** — Extracts one category from a person tag bundle, with fallback text and boolean inference.
+* **[Person Tag Extract Min](doc/person_tags.md)** — Extracts one category from a person tag bundle and reports whether it was found.
 * **[Drag Crop Min](doc/drag_crop.md)** — An interactive UI node for cropping an image by dragging a selection box directly on the preview. Supports syncing with masks and outputs coordinate data. Based on [ComfyUI-Olm-DragCrop](https://github.com/o-l-l-i/ComfyUI-Olm-DragCrop).
 * **[Crop Info → Values Min](doc/crop_info.md)** — Parses the crop JSON from Drag Crop Min into individual offsets and dimensions, plus CSV and human-readable text.
 * **[Unique Tags](doc/unique_tags.md)** — Combines comma-separated tags from dynamic text inputs, removes duplicates after trimming surrounding whitespace, and returns the result with a configurable separator and optional trailing separator.
