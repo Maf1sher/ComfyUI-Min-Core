@@ -42,31 +42,31 @@ the node title; leave it empty to use `Tags`.
 
 ![Person Tag Switch Min node in ComfyUI](img/person_tag_switch_node.png)
 
-Creates a category whose tags and boolean state depend on **value**. Use it for
-categories such as `Boy/Girl`.
+Creates a category whose tags depend on **value**. It works exactly like
+Person Tag Category Min, except the tag text is chosen by a boolean instead of
+being typed directly. Use it for any two-state category, such as `Boy/Girl`,
+`NSFW` (`nsfw` / `sfw`), or `Expression` (`smile` / `serious`).
 
 ### Inputs
 
 - **value** (BOOLEAN, default: `true`) — Selects **true_tags** when enabled and
   **false_tags** when disabled.
-- **true_tags** (STRING, default: `1girl`) — Tags returned when **value** is
+- **true_tags** (STRING, default: `""`) — Tags returned when **value** is
   true.
-- **false_tags** (STRING, default: `1boy`) — Tags returned when **value** is
+- **false_tags** (STRING, default: `""`) — Tags returned when **value** is
   false.
-- **category_key** (STRING, default: `""`) — Category name. An empty value uses
-  `Boy/Girl`.
+- **category_key** (STRING, default: `""`) — Category name. Whitespace is
+  trimmed; an empty value uses `Tags`.
 
 ### Outputs
 
 - **TAGS** (STRING) — Cleaned selected tags.
-- **BOOLEAN** (BOOLEAN) — The current **value**.
 - **CATEGORY** (STRING) — The resolved category key.
-- **ENTRY** (DICT) — A dictionary entry that stores both `tags` and the
-  explicit `bool`, such as
-  `{"Boy/Girl": {"tags": "1girl", "bool": true}}`.
+- **ENTRY** (DICT) — A one-entry dictionary such as
+  `{"Boy/Girl": "1girl"}`. Connect it to Person Tags Bundle Min.
 
-The boolean is stored explicitly, so it remains available even when the selected
-tag text is empty. The gallery shows `On` or `Off` for such entries.
+For a `Boy/Girl` category set **category_key** to `Boy/Girl`, **true_tags** to
+`1girl`, and **false_tags** to `1boy`.
 
 ## Person Tags Bundle Min
 
@@ -93,10 +93,7 @@ produces:
 
 ```json
 {
-  "Boy/Girl": {
-    "tags": "1girl",
-    "bool": true
-  },
+  "Boy/Girl": "1girl",
   "Character": "hatsune miku",
   "Appearance": "aqua hair, twintails"
 }
@@ -104,7 +101,9 @@ produces:
 
 Person Tags Bundle Min accepts dictionary entries only. For plain text tags
 without categories, connect a **TAGS** output directly to a `person_tag_X`
-input in Pose Gallery Min.
+input in Pose Gallery Min. Bundles saved by older versions that stored an entry
+as `{"tags": ..., "bool": ...}` are still read correctly; only the tags are
+kept.
 
 ## Person Tag Extract Min
 
@@ -136,8 +135,9 @@ return the whole text. With another category key, **TAGS** is empty and
 
 1. Create an `Appearance` category with **Person Tag Category Min** and connect
    its **ENTRY** to `entry_0` on **Person Tags Bundle Min**.
-2. Add a `Boy/Girl` switch with **Person Tag Switch Min** and connect its
-   **ENTRY** to `entry_1`.
+2. Add a `Boy/Girl` switch with **Person Tag Switch Min** (set **category_key**
+   to `Boy/Girl`, **true_tags** to `1girl`, **false_tags** to `1boy`) and
+   connect its **ENTRY** to `entry_1`.
 3. Connect **PERSON_TAG** to `person_tag_0` in [Pose Gallery Min](pose_gallery.md)
    and run the workflow.
 4. Save the record. The gallery details show `Person 1` with each category, and

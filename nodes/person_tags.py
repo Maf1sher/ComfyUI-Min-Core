@@ -1,7 +1,6 @@
 """Categorized person tag nodes.
 
-A person tag bundle is a JSON object mapping category names to either plain
-tag text or a ``{"tags": ..., "bool": ...}`` entry for boolean switches. The
+A person tag bundle is a JSON object mapping category names to tag text. The
 bundle is passed as a plain string to Pose Gallery's ``person_tag_X`` inputs.
 """
 
@@ -16,8 +15,6 @@ _SWITCH_DISPLAY_NAME = "Person Tag Switch Min"
 _BUNDLE_DISPLAY_NAME = "Person Tags Bundle Min"
 _EXTRACT_DISPLAY_NAME = "Person Tag Extract Min"
 
-_TRUE_VALUES = {"true", "1", "yes", "1girl", "girl", "female"}
-
 
 # ── Bundle helpers ────────────────────────────────────────────────────────────
 
@@ -31,57 +28,35 @@ def _clean_tag_text(text: str) -> str:
     return ", ".join(parts)
 
 
-def _infer_bool(text: str) -> bool:
-    """Infer a boolean state from tag text (e.g. ``1girl`` -> True)."""
-    normalized = str(text or "").strip().casefold()
-    if not normalized:
-        return False
-    if normalized in _TRUE_VALUES:
-        return True
-    parts = [part.strip() for part in normalized.split(",")]
-    return "1girl" in parts and "1boy" not in parts
+def _entry_tags_text(value) -> str:
+    """Return cleaned tag text for a raw bundle entry value.
+
+    Legacy bundles may store ``{"tags": ..., "bool": ...}`` objects; only the
+    tag text is kept.
+    """
+    if isinstance(value, dict):
+        value = value.get("tags", value.get("value", ""))
+    elif isinstance(value, bool):
+        return "true" if value else "false"
+    return _clean_tag_text("" if value is None else str(value))
 
 
-def _normalize_entries(parsed: dict) -> dict[str, dict]:
-    """Normalize a raw tag-bundle dictionary into typed entries."""
+def _normalize_entries(parsed: dict) -> dict[str, str]:
+    """Normalize a raw tag-bundle dictionary into ``{category: tags}``."""
     if parsed.get("__mincore_person_tags__") and isinstance(
         parsed.get("entries"), dict
     ):
         parsed = parsed["entries"]
 
-    entries: dict[str, dict] = {}
+    entries: dict[str, str] = {}
     for key, value in parsed.items():
         if not isinstance(key, str) or not key.strip():
             continue
-        if isinstance(value, dict) and (
-            "tags" in value or "value" in value or "bool" in value
-        ):
-            tags_text = _clean_tag_text(
-                value.get("tags", value.get("value", ""))
-            )
-            has_explicit_bool = isinstance(value.get("bool"), bool)
-            bool_value = (
-                value["bool"] if has_explicit_bool else _infer_bool(tags_text)
-            )
-        elif isinstance(value, bool):
-            tags_text = "true" if value else "false"
-            has_explicit_bool = True
-            bool_value = value
-        else:
-            tags_text = _clean_tag_text(
-                "" if value is None else str(value)
-            )
-            has_explicit_bool = False
-            bool_value = _infer_bool(tags_text)
-        entries[key] = {
-            "tags": tags_text,
-            "bool": bool_value,
-            "has_explicit_bool": has_explicit_bool,
-        }
+        entries[key] = _entry_tags_text(value)
     return entries
 
 
-def parse_person_tag_bundle(raw: str) -> tuple[dict[str, dict], bool]:
+def parse_person_tag_bundle(raw: str) -> tuple[dict[str, str], bool]:
     """Parse a person tag bundle into normalized entries.
 
     Returns ``(entries, is_json)``. ``is_json`` is False when ``raw`` is not a
@@ -98,19 +73,11 @@ def parse_person_tag_bundle(raw: str) -> tuple[dict[str, dict], bool]:
     return _normalize_entries(parsed), True
 
 
-def serialize_person_tag_bundle(entries: dict[str, dict]) -> str:
+def serialize_person_tag_bundle(entries: dict[str, str]) -> str:
     """Serialize normalized entries into a compact JSON bundle string."""
     if not entries:
         return ""
-    payload: dict[str, str | dict] = {}
-    for key, entry in entries.items():
-        if entry.get("has_explicit_bool"):
-            payload[key] = {
-                "tags": str(entry.get("tags", "")),
-                "bool": bool(entry.get("bool", False)),
-            }
-        else:
-            payload[key] = str(entry.get("tags", ""))
+    payload = {key: str(value or "") for key, value in entries.items()}
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -208,7 +175,7 @@ class MinCore_PersonTagCategory(io.ComfyNode):
 
 
 class MinCore_PersonTagSwitch(io.ComfyNode):
-    """Boolean tag switch (e.g. Boy/Girl) with tags and JSON outputs."""
+    """Switch between two tag sets (e.g. Boy/Girl) for one category."""
 
     @classmethod
     def define_schema(cls) -> io.Schema:
@@ -217,8 +184,8 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
             display_name=_SWITCH_DISPLAY_NAME,
             category="Min-Core",
             description=(
-                "Boolean tag switch (e.g. Boy/Girl) that outputs matching "
-                "tags, the boolean state, and category JSON outputs."
+                "Switch between two tag sets for any two-state category and "
+                "output the selected tags as a category entry."
             ),
             search_aliases=[
                 "boy girl switch",
@@ -236,13 +203,13 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                 ),
                 io.String.Input(
                     "true_tags",
-                    default="1girl",
+                    default="",
                     multiline=False,
                     tooltip="Tags output when value is True.",
                 ),
                 io.String.Input(
                     "false_tags",
-                    default="1boy",
+                    default="",
                     multiline=False,
                     tooltip="Tags output when value is False.",
                 ),
@@ -251,7 +218,7 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                     default="",
                     multiline=False,
                     tooltip=(
-                        "Category key. Leave blank to use 'Boy/Girl'."
+                        "Category key. Leave blank to use 'Tags'."
                     ),
                 ),
             ],
@@ -259,10 +226,6 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
                 io.String.Output(
                     "TAGS",
                     tooltip="Selected tags based on the boolean value.",
-                ),
-                io.Boolean.Output(
-                    "BOOLEAN",
-                    tooltip="The boolean state.",
                 ),
                 io.String.Output(
                     "CATEGORY",
@@ -282,21 +245,14 @@ class MinCore_PersonTagSwitch(io.ComfyNode):
     def execute(
         cls,
         value=True,
-        true_tags="1girl",
-        false_tags="1boy",
+        true_tags="",
+        false_tags="",
         category_key="",
     ) -> io.NodeOutput:
-        bool_value = bool(value)
-        selected = true_tags if bool_value else false_tags
+        selected = true_tags if bool(value) else false_tags
         selected_tags = _clean_tag_text(selected)
-        key = _resolve_category_key(category_key, "Boy/Girl")
-        category_entry = {key: {"tags": selected_tags, "bool": bool_value}}
-        return io.NodeOutput(
-            selected_tags,
-            bool_value,
-            key,
-            category_entry,
-        )
+        key = _resolve_category_key(category_key, "Tags")
+        return io.NodeOutput(selected_tags, key, {key: selected_tags})
 
 
 class MinCore_PersonTagsBundle(io.ComfyNode):
@@ -347,11 +303,10 @@ class MinCore_PersonTagsBundle(io.ComfyNode):
 
     @classmethod
     def execute(cls, entries=None) -> io.NodeOutput:
-        combined: dict[str, dict] = {}
+        combined: dict[str, str] = {}
         for _name, value in _ordered_entry_values(entries):
-            if not isinstance(value, dict):
-                continue
-            combined.update(_normalize_entries(value))
+            if isinstance(value, dict):
+                combined.update(_normalize_entries(value))
 
         return io.NodeOutput(serialize_person_tag_bundle(combined))
 
@@ -429,7 +384,7 @@ class MinCore_PersonTagExtract(io.ComfyNode):
                         entry = value
                         break
             if entry is not None:
-                return io.NodeOutput(str(entry.get("tags", "")), True)
+                return io.NodeOutput(entry, True)
             return io.NodeOutput("", False)
 
         if raw_text.strip() and target_key.strip().casefold() in {

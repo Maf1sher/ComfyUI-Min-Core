@@ -12,7 +12,7 @@ Below is the list of nodes included in this package. For a detailed description 
 * **[OpenPose Studio Min](doc/openpose_studio_min.md)** — An in-browser pose editor with canvas editing, pose presets, and render-style controls. Renders the edited pose to an IMAGE, returns the filtered JSON, and outputs a POSE_KEYPOINT for DWPose/controlnet downstream nodes. Based on [ComfyUI-OpenPose-Studio](https://github.com/andreszs/comfyui-openpose-studio).
 * **[Pose Gallery Min](doc/pose_gallery.md)** — Stores pose JSON, masks, tags, and an optional source image together as reusable records in local gallery collections.
 * **[Person Tag Category Min](doc/person_tags.md)** — Creates one named tag category and outputs its cleaned tags, resolved category key, and a dictionary entry for bundling.
-* **[Person Tag Switch Min](doc/person_tags.md)** — A boolean tag switch for categories such as Boy/Girl, with selected tags, the boolean state, and a dictionary entry for bundling.
+* **[Person Tag Switch Min](doc/person_tags.md)** — A two-state tag switch for any category (for example Boy/Girl), with the selected tags, the resolved category, and a dictionary entry for bundling.
 * **[Person Tags Bundle Min](doc/person_tags.md)** — Combines category entries for one character into a JSON bundle for Pose Gallery Min.
 * **[Person Tag Extract Min](doc/person_tags.md)** — Extracts one category from a person tag bundle and reports whether it was found.
 * **[Drag Crop Min](doc/drag_crop.md)** — An interactive UI node for cropping an image by dragging a selection box directly on the preview. Supports syncing with masks and outputs coordinate data. Based on [ComfyUI-Olm-DragCrop](https://github.com/o-l-l-i/ComfyUI-Olm-DragCrop).
