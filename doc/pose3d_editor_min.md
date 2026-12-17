@@ -56,12 +56,12 @@ runtime, and no other custom node pack is required for the editor. See
   - left-drag: orbit camera,
   - right-drag: pan camera,
   - wheel: zoom.
-- The **editor window** is a full-screen modal dialog that fills the available
-  browser area. It cannot be moved or resized, and a backdrop blocks
-  interaction with the workflow behind it until the editor is closed. Press
-  `Esc` or the `×` button to close it. Closing the window keeps the scene,
-  selection and undo/redo history; reopening it restores the same state. Only
-  one editor window is open per node.
+- The **editor window** is a large modal dialog with a small margin around it;
+  the dimmed ComfyUI workflow remains visible in that margin but cannot be
+  interacted with. It cannot be moved or resized. Click the dimmed margin,
+  press `Esc`, or use the `×` button to close it. Closing the window keeps the
+  scene, selection and undo/redo history; reopening it restores the same state.
+  Only one editor window is open per node.
 - The editor viewport fills the editor workspace and adapts to the window area
   rather than the node output proportions. The **width** / **height** widgets
   control only the framing of the node preview and the rendered outputs.

@@ -1,4 +1,4 @@
-// Dedicated full-screen editor modal. All editing UI lives here; the node only
+// Dedicated large editor modal. All editing UI lives here; the node only
 // renders a camera-orbit preview of the shared scene.
 import * as T from '../vendor/three/three.module.min.js';
 import { TransformControls } from '../vendor/three/TransformControls.js';
