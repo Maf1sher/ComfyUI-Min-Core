@@ -1,0 +1,120 @@
+# 3D Pose Editor Min
+
+A browser 3D editor for combining and editing two SAM 3D Body poses. Connect
+two `SAM3D_MULTI_OUTPUT` values, click **Wczytaj pozy z wejść** (Load poses from
+inputs), edit both bodies in one scene, and queue the workflow to render the
+combined image, OpenPose, depth, normal and color-ID passes.
+
+The node is based on the 3D Pose Editor from
+[comfyui_toyxyz_test_nodes](https://github.com/toyxyz/ComfyUI_toyxyz_test_nodes).
+Its browser editor module and MHR body assets are bundled in this pack under
+`web/pose3d/`. The original `comfyui_toyxyz_test_nodes` pack is not required at
+runtime, and no other custom node pack is required for the editor. See
+[Requirements](#requirements).
+
+## Requirements
+
+- [ComfyUI-SAM3DBody](https://github.com/PozzettiAndrea/ComfyUI-SAM3DBody) for
+  `SAM3DBodyProcessMultiple` and `SAM3D_MULTI_OUTPUT`.
+- A browser with WebGL. The node renders and captures the scene in the ComfyUI
+  browser tab; it cannot produce `render_data` in a headless API queue.
+
+## Usage
+
+1. Add **3D Pose Editor Min**.
+2. Connect the `multi_mesh_data` output of one **SAM 3D Body Process Multiple**
+   node to **Pose A**, and the second one to **Pose B**.
+3. Set **Body A** / **Body B** to `female` or `male` as appropriate.
+4. Choose **Layout**:
+   - `side_by_side` (default) places the characters next to each other.
+   - `camera` uses the SAM `pred_cam_t` positions. This is experimental and
+     assumes both SAM outputs share the same source image/camera.
+5. Click **Wczytaj pozy z wejść**. The node queues a small temporary prompt that
+   contains only the two SAM branches and an internal converter. Existing
+   results are reused when ComfyUI has them cached.
+6. Edit the bodies: select a joint/limb/IK target, use **W / E / R** or the
+   transform tools, adjust shape sliders, move the root, change colors.
+7. Optional: click **Odśwież capture** to force the browser render capture and
+   verify that the editor can produce images. The status line shows the capture
+   size when it succeeds.
+8. Queue the workflow. The editor renders the current scene into the
+   `images`, `openpose`, `depth`, `normal` and `color_id` outputs.
+
+The imported scene is saved in the workflow through the hidden `pose_data`
+widget. The browser capture (`render_data`) is transient: it is cleared after
+execution and after edits.
+
+## Inputs
+
+- **width** / **height** - output resolution (64-4096).
+- **multi_pose_a** / **multi_pose_b** (optional, lazy) - SAM 3D Body
+  `SAM3D_MULTI_OUTPUT` values. They are only used by the **Load poses** button,
+  not by normal editor execution.
+- **body_a** / **body_b** - MHR body preset for the imported characters.
+- **layout** - `side_by_side` or `camera`.
+- **spacing** - distance in metres for `side_by_side`.
+- **pose_data** - hidden scene state.
+- **render_data** - hidden browser capture.
+
+## Outputs
+
+- **images** - the rendered scene.
+- **openpose** - COCO-18 OpenPose image for both bodies.
+- **depth** - normalized depth pass.
+- **normal** - normal pass.
+- **color_id** - flat body-color pass.
+
+The region-painter transport output of the original Toyxyz editor is not
+exposed by this node.
+
+## Conversion notes
+
+The SAM estimator does not expose the 204-value `mhr_model_params` vector used
+by the original Toyxyz importer. The internal converter reconstructs it from
+`global_rot`, `body_pose_params`, `hand_pose_params`, `scale_params` and the
+small head buffers in the SAM checkpoint, then applies the MHR parameter
+transform. The result is validated against the SAM joint positions before
+import; an incompatible SAM/MHR version produces a clear error instead of a
+silently wrong pose.
+
+Limitations:
+
+- The editor uses MHR LOD1 identity shape. SAM pose correctives and facial
+  expressions are not represented, so the rendered mesh can differ from the SAM
+  mesh in extreme poses or expressions. Joints and OpenPose remain correct.
+- `adjust_position_from_depth` / `depth_scale_factor` outputs are rejected:
+  depth scaling changes the saved mesh/joints but not the raw pose parameters.
+  Disable it for these inputs.
+- The importer is limited to 8 people per import.
+- Only top-level workflows are supported for the temporary SAM prompt; group
+  nodes and subgraphs are not traced.
+- A normal editor queue still validates the linked SAM subgraph even though it
+  does not execute it.
+
+## Troubleshooting
+
+- **"Nie można załadować edytora 3D"** - make sure the Min-Core pack files
+  under `web/pose3d/` are complete, restart ComfyUI and hard-refresh the page
+  (Ctrl+F5). The node imports `pose3d/pose3d_editor.js` from its own extension
+  directory.
+- **"Import póz nie powiódł się"** - check the browser console and the ComfyUI
+  server log. The error usually comes from a missing SAM model, a mismatched
+  SAM/MHR checkpoint, or a SAM branch that is muted/bypassed.
+- **"render capture is missing"** - the browser-side capture was not included in
+  the prompt. Restart ComfyUI fully after updating the node, then hard-refresh
+  the ComfyUI page (Ctrl+F5) so the current Min-Core frontend extension loads.
+  Open the node, confirm the 3D editor and the **Odśwież capture** button are
+  visible, click it (the status line should show a size), then queue from the
+  same tab. A headless/API queue cannot produce `render_data`.
+- **The node has no 3D editor / buttons** - the Min-Core frontend extension was
+  not loaded (stale page) or the bundled editor import failed. Hard-refresh the
+  page and check the browser console for `[Min-Core]`/`mincore.pose3d` errors.
+- **The imported mesh differs from the SAM preview** - expected in bent poses
+  because the editor asset does not implement MHR pose correctives.
+
+## Credits
+
+- 3D Pose Editor, MHR body assets and browser renderer:
+  [comfyui_toyxyz_test_nodes](https://github.com/toyxyz/ComfyUI_toyxyz_test_nodes).
+- SAM 3D Body and MHR data:
+  [ComfyUI-SAM3DBody](https://github.com/PozzettiAndrea/ComfyUI-SAM3DBody).
