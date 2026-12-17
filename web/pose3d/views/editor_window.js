@@ -1,4 +1,4 @@
-// Dedicated floating editor window. All editing UI lives here; the node only
+// Dedicated full-screen editor modal. All editing UI lives here; the node only
 // renders a camera-orbit preview of the shared scene.
 import * as T from '../vendor/three/three.module.min.js';
 import { TransformControls } from '../vendor/three/TransformControls.js';
@@ -55,18 +55,9 @@ export class Pose3DEditorWindow {
         const root = this.root = document.createElement('div');
         root.className = 'mcore-p3d-window';
         root.setAttribute('role', 'dialog');
-        root.setAttribute('aria-modal', 'false');
+        root.setAttribute('aria-modal', 'true');
         root.setAttribute('aria-label', '3D Pose Editor Min');
         root.tabIndex = -1;
-
-        const vw = window.innerWidth || document.documentElement.clientWidth || 1280;
-        const vh = window.innerHeight || document.documentElement.clientHeight || 800;
-        const width = Math.max(480, Math.min(vw - 24, 1500));
-        const height = Math.max(360, Math.min(vh - 24, 920));
-        root.style.left = `${Math.max(0, Math.floor((vw - width) / 2))}px`;
-        root.style.top = `${Math.max(0, Math.floor((vh - height) / 2))}px`;
-        root.style.width = `${Math.floor(width)}px`;
-        root.style.height = `${Math.floor(height)}px`;
 
         const header = this.header = document.createElement('div');
         header.className = 'mcore-p3d-header';
@@ -138,61 +129,29 @@ export class Pose3DEditorWindow {
         this.footer.append(this.info);
         root.append(this.footer);
 
+        this.backdrop = document.createElement('div');
+        this.backdrop.className = 'mcore-p3d-backdrop';
+        this.backdrop.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(this.backdrop);
         document.body.appendChild(root);
 
-        root.addEventListener('pointerdown', () => this.bringToFront(), { signal: this.abort.signal });
-        for (const name of ['pointerdown', 'wheel']) {
+        // The modal and its backdrop own all pointer/wheel input so the
+        // ComfyUI workflow behind the editor cannot be panned, zoomed or edited.
+        const blockedEvents = [
+            'pointerdown', 'pointermove', 'pointerup', 'pointercancel',
+            'mousedown', 'mousemove', 'mouseup', 'click', 'dblclick',
+            'contextmenu', 'wheel', 'touchstart', 'touchmove', 'touchend',
+        ];
+        for (const name of blockedEvents) {
+            this.backdrop.addEventListener(name, event => event.stopPropagation(), { signal: this.abort.signal });
             root.addEventListener(name, event => event.stopPropagation(), { signal: this.abort.signal });
         }
+        root.addEventListener('pointerdown', () => this.bringToFront(), { signal: this.abort.signal });
+        this.backdrop.addEventListener('click', event => {
+            if (event.target === this.backdrop) this.close();
+        }, { signal: this.abort.signal });
         root.addEventListener('keydown', event => this.onWindowKeyDown(event), { signal: this.abort.signal });
         root.addEventListener('input', event => event.stopPropagation(), { signal: this.abort.signal });
-
-        // Drag the window by its header; CSS `resize: both` handles the corner.
-        let drag = null;
-        header.addEventListener('pointerdown', event => {
-            if (event.button !== 0 || event.target.closest('button')) return;
-            this.bringToFront();
-            const rect = root.getBoundingClientRect();
-            drag = { id: event.pointerId, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top };
-            try {
-                header.setPointerCapture(event.pointerId);
-            } catch {
-                // ignore
-            }
-            event.preventDefault();
-            event.stopPropagation();
-        }, { signal: this.abort.signal });
-        header.addEventListener('pointermove', event => {
-            if (!drag || event.pointerId !== drag.id) return;
-            const vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
-            const rect = root.getBoundingClientRect();
-            let left = event.clientX - drag.offsetX;
-            let top = event.clientY - drag.offsetY;
-            left = Math.min(Math.max(left, -rect.width + 120), vw - 120);
-            top = Math.min(Math.max(top, 0), vh - 40);
-            root.style.left = `${Math.round(left)}px`;
-            root.style.top = `${Math.round(top)}px`;
-            event.preventDefault();
-            event.stopPropagation();
-        }, { signal: this.abort.signal });
-        const endDrag = event => {
-            if (!drag || event.pointerId !== drag.id) return;
-            drag = null;
-            try {
-                header.releasePointerCapture(event.pointerId);
-            } catch {
-                // ignore
-            }
-        };
-        header.addEventListener('pointerup', endDrag, { signal: this.abort.signal });
-        header.addEventListener('pointercancel', endDrag, { signal: this.abort.signal });
-        window.addEventListener('resize', () => {
-            const vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
-            const rect = root.getBoundingClientRect();
-            if (!rect.width) return;
-            if (rect.left > vw - 100) root.style.left = `${Math.max(0, vw - rect.width)}px`;
-            if (rect.top > vh - 40) root.style.top = `${Math.max(0, vh - 40)}px`;
-        }, { signal: this.abort.signal });
     }
 
     buildToolbar() {
@@ -379,6 +338,11 @@ export class Pose3DEditorWindow {
     bindCanvasInteractions(canvas) {
         const core = this.core;
         const signal = this.abort.signal;
+        // TransformControls and OrbitControls raycast with the shared camera;
+        // make sure it uses the editor viewport aspect before they handle input.
+        for (const name of ['pointerdown', 'pointermove', 'pointerup', 'wheel']) {
+            canvas.addEventListener(name, () => this.viewport.applyViewAspect(), { capture: true, signal });
+        }
         let start = null, suppressedGizmo = null, middlePan = null;
         const restoreGizmo = () => {
             if (suppressedGizmo !== null) {
@@ -391,7 +355,7 @@ export class Pose3DEditorWindow {
         // handle must be selectable even under the previous control's picker.
         canvas.addEventListener('pointerdown', event => {
             if (event.button !== 0 || this.gizmo.dragging) return;
-            const object = core.pickObjectAt(event.clientX, event.clientY, canvas);
+            const object = core.pickObjectAt(event.clientX, event.clientY, canvas, this.viewport.viewAspect);
             if (object?.userData.chain && object !== core.selected) {
                 suppressedGizmo = this.gizmo.enabled;
                 this.gizmo.enabled = false;
@@ -444,7 +408,7 @@ export class Pose3DEditorWindow {
             const pressed = start;
             start = null;
             if (!pressed || pressed[2] || Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) > 4 || this.gizmo.axis) return;
-            const object = core.pickObjectAt(event.clientX, event.clientY, canvas);
+            const object = core.pickObjectAt(event.clientX, event.clientY, canvas, this.viewport.viewAspect);
             if (object) {
                 core.selectObject(object);
                 core.commit();
@@ -717,7 +681,9 @@ export class Pose3DEditorWindow {
 
     bringToFront() {
         if (this.closed) return;
-        this.root.style.zIndex = String(++windowZ);
+        const z = ++windowZ;
+        this.root.style.zIndex = String(z);
+        if (this.backdrop) this.backdrop.style.zIndex = String(z - 1);
     }
 
     focus() {
@@ -776,6 +742,12 @@ export class Pose3DEditorWindow {
         } catch {
             // ignore
         }
+        try {
+            this.backdrop?.remove();
+        } catch {
+            // ignore
+        }
+        this.backdrop = null;
         if (this.facade.window === this) this.facade.window = null;
         const restore = this.restoreFocus;
         if (restore?.isConnected) {

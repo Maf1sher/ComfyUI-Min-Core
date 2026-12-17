@@ -7,6 +7,7 @@ export class Pose3DViewport {
         this.host = host;
         this.core = core;
         this.mode = mode;
+        this.viewAspect = 1;
         this.disposed = false;
         this.dirty = false;
         this._frame = 0;
@@ -50,18 +51,32 @@ export class Pose3DViewport {
 
     resize() {
         if (this.disposed) return;
-        this.core.syncCameraAspect();
-        const width = Number(this.core.widget('width')?.value) || 768;
-        const height = Number(this.core.widget('height')?.value) || 1024;
         const availableW = this.host.clientWidth;
         const availableH = this.host.clientHeight;
         // Hidden/collapsed or not-yet-mounted containers have no display area.
         // ResizeObserver will fit them once visible; output resolution never
         // comes from the DOM size, including captures made while hidden.
         if (!availableW || !availableH) return;
+        if (this.mode === 'editor') {
+            // The editor workspace fills its host without matching the node
+            // output aspect; width/height framing is only for the node preview.
+            this.viewAspect = availableW / availableH;
+            this.renderer.setSize(availableW, availableH, false);
+            this.invalidate();
+            return;
+        }
+        this.core.syncCameraAspect();
+        const width = Number(this.core.widget('width')?.value) || 768;
+        const height = Number(this.core.widget('height')?.value) || 1024;
+        this.viewAspect = width / height;
         const fit = Math.min(availableW / width, availableH / height);
         this.renderer.setSize(Math.max(1, Math.floor(width * fit)), Math.max(1, Math.floor(height * fit)));
         this.invalidate();
+    }
+
+    applyViewAspect() {
+        if (this.disposed) return;
+        this.core.setCameraAspect(this.viewAspect);
     }
 
     invalidate() {
@@ -78,7 +93,7 @@ export class Pose3DViewport {
 
     renderNow() {
         if (this.disposed) return;
-        this.core.renderScene(this.renderer, { includeHelpers: this.mode === 'editor' });
+        this.core.renderScene(this.renderer, { includeHelpers: this.mode === 'editor', aspect: this.viewAspect });
     }
 
     dispose() {

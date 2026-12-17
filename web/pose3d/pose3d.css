@@ -1,3 +1,11 @@
+.mcore-p3d-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1999;
+    background: rgba(0, 0, 0, .6);
+    touch-action: none;
+}
+
 .mcore-p3d-window {
     --mcore-p3d-bg: #292929;
     --mcore-p3d-panel: #242424;
@@ -5,22 +13,17 @@
     --mcore-p3d-border: #505050;
     --mcore-p3d-text: #ddd;
     position: fixed;
+    inset: 0;
     z-index: 2000;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
     margin: 0;
     overflow: hidden;
-    resize: both;
-    min-width: 480px;
-    min-height: 360px;
-    max-width: calc(100vw - 8px);
-    max-height: calc(100vh - 8px);
     background: var(--mcore-p3d-bg);
     color: var(--mcore-p3d-text);
-    border: 1px solid var(--mcore-p3d-border);
-    border-radius: 8px;
-    box-shadow: 0 14px 44px rgba(0, 0, 0, .55);
+    border: 0;
+    border-radius: 0;
     font: 12px sans-serif;
 }
 
@@ -67,9 +70,7 @@
     padding: 8px 10px;
     background: #333;
     border-bottom: 1px solid #4a4a4a;
-    cursor: move;
     user-select: none;
-    touch-action: none;
 }
 
 .mcore-p3d-title {
@@ -182,6 +183,11 @@
     flex: 0 0 auto;
     margin: auto;
     max-width: none;
+}
+
+.mcore-p3d-view-host canvas.mcore-p3d-editor-canvas {
+    width: 100%;
+    height: 100%;
 }
 
 .mcore-p3d-transform-bar {

@@ -190,13 +190,31 @@ export class Pose3DCore {
         this.commit();
     }
 
-    syncCameraAspect() {
+    outputAspect() {
         const width = Number(this.widget('width')?.value) || 768;
         const height = Number(this.widget('height')?.value) || 1024;
-        const aspect = width / height;
+        return width / height;
+    }
+
+    setCameraAspect(aspect) {
+        if (!Number.isFinite(aspect) || aspect <= 0) return;
         if (this.camera.aspect !== aspect) {
             this.camera.aspect = aspect;
             this.camera.updateProjectionMatrix();
+        }
+    }
+
+    syncCameraAspect() {
+        this.setCameraAspect(this.outputAspect());
+    }
+
+    withCameraAspect(aspect, action) {
+        const previous = this.camera.aspect;
+        this.setCameraAspect(aspect);
+        try {
+            return action();
+        } finally {
+            this.setCameraAspect(previous);
         }
     }
 
@@ -503,8 +521,9 @@ export class Pose3DCore {
         }
     }
 
-    pickObjectAt(clientX, clientY, canvas) {
+    pickObjectAt(clientX, clientY, canvas, aspect = null) {
         if (this.loading || !canvas) return null;
+        this.setCameraAspect(Number.isFinite(aspect) && aspect > 0 ? aspect : this.outputAspect());
         this.updateAllMarkers();
         this.scene.updateMatrixWorld(true);
         this.camera.updateMatrixWorld(true);
@@ -868,7 +887,8 @@ export class Pose3DCore {
                 joints: this.bones.map(b => ({ name: b.name, position: b.position.toArray(), quaternion: b.quaternion.toArray(), scale: b.scale.toArray() })),
                 procedural_offsets: this.proceduralRotations.map(rule => (rule.offset ?? new T.Quaternion()).toArray()),
                 ik: this.chains.map(c => ({ name: c.name, enabled: c.enabled, target: c.target.position.toArray(), pole: c.pole.position.toArray() })),
-                openpose: this.openPose.project(this.camera, this.widget('width').value, this.widget('height').value),
+                openpose: this.withCameraAspect(this.outputAspect(), () =>
+                    this.openPose.project(this.camera, this.widget('width').value, this.widget('height').value)),
             };
         });
     }
@@ -1275,8 +1295,8 @@ export class Pose3DCore {
         }
     }
 
-    renderScene(renderer, { includeHelpers = true } = {}) {
-        this.syncCameraAspect();
+    renderScene(renderer, { includeHelpers = true, aspect = null } = {}) {
+        this.setCameraAspect(Number.isFinite(aspect) && aspect > 0 ? aspect : this.outputAspect());
         const width = Number(this.widget('width')?.value) || 768;
         const height = Number(this.widget('height')?.value) || 1024;
         if (includeHelpers) {
