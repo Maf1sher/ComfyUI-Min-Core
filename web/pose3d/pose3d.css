@@ -1,0 +1,282 @@
+.mcore-p3d-window {
+    --mcore-p3d-bg: #292929;
+    --mcore-p3d-panel: #242424;
+    --mcore-p3d-surface: #202020;
+    --mcore-p3d-border: #505050;
+    --mcore-p3d-text: #ddd;
+    position: fixed;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    margin: 0;
+    overflow: hidden;
+    resize: both;
+    min-width: 480px;
+    min-height: 360px;
+    max-width: calc(100vw - 8px);
+    max-height: calc(100vh - 8px);
+    background: var(--mcore-p3d-bg);
+    color: var(--mcore-p3d-text);
+    border: 1px solid var(--mcore-p3d-border);
+    border-radius: 8px;
+    box-shadow: 0 14px 44px rgba(0, 0, 0, .55);
+    font: 12px sans-serif;
+}
+
+.mcore-p3d-window *,
+.mcore-p3d-window *::before,
+.mcore-p3d-window *::after {
+    box-sizing: border-box;
+}
+
+.mcore-p3d-window button {
+    background: #333;
+    color: #ddd;
+    border: 1px solid #606060;
+    border-radius: 4px;
+    padding: 4px 7px;
+    cursor: pointer;
+    font: inherit;
+}
+
+.mcore-p3d-window button:hover:not(:disabled) {
+    background: #3f4a54;
+    border-color: #7b93a8;
+}
+
+.mcore-p3d-window button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.mcore-p3d-window input[type="number"],
+.mcore-p3d-window input[type="text"] {
+    background: #202020;
+    color: #eee;
+    border: 1px solid #575757;
+    border-radius: 3px;
+    font: inherit;
+}
+
+.mcore-p3d-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    padding: 8px 10px;
+    background: #333;
+    border-bottom: 1px solid #4a4a4a;
+    cursor: move;
+    user-select: none;
+    touch-action: none;
+}
+
+.mcore-p3d-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mcore-p3d-subtitle {
+    margin-left: 6px;
+    font-weight: 400;
+    color: #aab;
+}
+
+.mcore-p3d-header-actions {
+    display: flex;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.mcore-p3d-close {
+    width: 26px;
+    height: 26px;
+    padding: 0 !important;
+    font-size: 18px;
+    line-height: 1;
+}
+
+.mcore-p3d-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+    flex: 0 0 auto;
+    padding: 6px 8px;
+    background: #262626;
+    border-bottom: 1px solid #444;
+}
+
+.mcore-p3d-toolbar button {
+    flex: 0 0 auto;
+}
+
+.mcore-p3d-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+    margin-left: 2px;
+    padding-left: 7px;
+    border-left: 1px solid #4a4a4a;
+}
+
+.mcore-p3d-fov {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 4px;
+    color: #ddd;
+}
+
+.mcore-p3d-fov input[type="range"] {
+    width: 90px;
+}
+
+.mcore-p3d-fov input[type="number"] {
+    width: 48px;
+}
+
+.mcore-p3d-status {
+    flex: 0 0 auto;
+    min-height: 20px;
+    padding: 4px 9px;
+    color: #b9c5d0;
+    background: #202020;
+    border-bottom: 1px solid #3c3c3c;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mcore-p3d-workspace {
+    display: flex;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 8px;
+    overflow: hidden;
+}
+
+.mcore-p3d-view-host {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #1c1c1c;
+    border-radius: 4px;
+}
+
+.mcore-p3d-view-host canvas {
+    display: block;
+    flex: 0 0 auto;
+    margin: auto;
+    max-width: none;
+}
+
+.mcore-p3d-transform-bar {
+    position: absolute;
+    left: 8px;
+    top: 8px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 4px;
+    border-radius: 6px;
+    background: #20262ecc;
+}
+
+.mcore-p3d-footer {
+    flex: 0 0 auto;
+    padding: 4px 9px 6px;
+    color: #9aa7b2;
+    font-size: 11px;
+    background: #242424;
+    border-top: 1px solid #3c3c3c;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mcore-p3d-preview-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    min-width: 0;
+}
+
+.mcore-p3d-open-button {
+    flex: 0 0 auto;
+    background: #333;
+    color: #ddd;
+    border: 1px solid #606060;
+    border-radius: 4px;
+    padding: 5px 10px;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+}
+
+.mcore-p3d-open-button:hover {
+    background: #3f4a54;
+    border-color: #7b93a8;
+}
+
+.mcore-p3d-preview-status {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #b9c5d0;
+}
+
+.mcore-p3d-preview-host {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 200px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #1c1c1c;
+    border-radius: 4px;
+}
+
+.mcore-p3d-preview-host canvas {
+    display: block;
+    flex: 0 0 auto;
+    margin: auto;
+    max-width: none;
+    cursor: grab;
+}
+
+.mcore-p3d-preview-host canvas:active {
+    cursor: grabbing;
+}
+
+.mcore-p3d-preview-hint {
+    position: absolute;
+    left: 6px;
+    bottom: 5px;
+    z-index: 2;
+    pointer-events: none;
+    font-size: 11px;
+    color: #cfd6dd;
+    background: #111a;
+    padding: 2px 6px;
+    border-radius: 3px;
+}

@@ -5,34 +5,22 @@ const EXTENSION_NAME = "mincore.pose3d";
 const NODE_TYPE = "MinCore_Pose3DEditor";
 const SINK_TYPE = "MinCore_Pose3DMultiImport";
 const EDITOR_URL = new URL("./pose3d/pose3d_editor.js", import.meta.url).href;
-const EDITOR_MIN_VERSION = "1.0.1";
+const EDITOR_MIN_VERSION = "1.1.0";
 const MAX_PEOPLE = 8;
 const IMPORT_TIMEOUT_MS = 20 * 60 * 1000;
 const MASK_DEBOUNCE_MS = 400;
 
 console.info(`[Min-Core] 3D Pose Editor Min frontend loaded (v${EDITOR_MIN_VERSION}).`);
 
-const EMPTY_SCENE = JSON.stringify({
-  version: 1,
-  selected_body_id: null,
-  floor_visible: true,
-  outline_enabled: false,
-  camera: { position: [0, 1.2, 5.2], target: [0, 0.95, 0], fov: 36 },
-  lighting: { direction: [-2, 3, 2] },
-  bodies: [],
-  openpose: { version: 2, width: 768, height: 1024, people: [] },
-});
-
-const BODY_COLORS = ["#d6a85f", "#6fa8d6", "#d68fa8", "#8fd6a8", "#d6c68f", "#a88fd6", "#8fd6d6", "#d68f8f"];
-
 let Pose3DEditorUI = null;
 let editorLoadError = null;
 const editorPromise = import(EDITOR_URL)
   .then((module) => {
-    if (typeof module?.Pose3DEditorUI !== "function") {
-      throw new Error("Brak eksportu Pose3DEditorUI w module edytora Min-Core.");
+    const EditorClass = module?.Pose3DEditorUI ?? module?.Pose3DEditor;
+    if (typeof EditorClass !== "function") {
+      throw new Error("Brak eksportu Pose3DEditor w module edytora Min-Core.");
     }
-    Pose3DEditorUI = module.Pose3DEditorUI;
+    Pose3DEditorUI = EditorClass;
     return Pose3DEditorUI;
   })
   .catch((error) => {
@@ -296,193 +284,32 @@ function validatePayload(payload, requestId) {
   return payload.people;
 }
 
-function installMinEditor(ui, node) {
-  if (!ui) return;
-  ui.importing = false;
-  ui.loadButton = ui.button("Wczytaj pozy z wejść", () => loadFromInputs(ui, node));
-  ui.loadButton.title = "Uruchamia tylko gałęzie SAM podłączone do pose A/B i wczytuje wynik do edytora.";
-  ui.loadButton.style.fontWeight = "600";
-
-  ui.captureButton = ui.button("Odśwież capture", () => {
-    if (ui.disposed || ui.loading || ui.importing) return;
-    try {
-      ui.commit();
-      ui.capture();
-      const length = ui.widget("render_data")?.value?.length ?? 0;
-      ui.note.textContent = `Capture gotowy (${Math.max(1, Math.round(length / 1024))} KB). Zakolejkuj workflow.`;
-    } catch (error) {
-      ui.note.textContent = `Capture nie powiódł się: ${error.message}`;
-    }
-  });
-  ui.captureButton.title = "Ręcznie odświeża obraz i mapy głębi. Kolejka robi to automatycznie.";
-
-  const baseUpdateActionButtons = ui.updateActionButtons.bind(ui);
-  ui.updateActionButtons = () => {
-    baseUpdateActionButtons();
-    ui.updateLoadButton();
-  };
-
-  ui.updateLoadButton = () => {
-    const connected = ["multi_pose_a", "multi_pose_b"].some(
-      (name) => node.inputs?.find((input) => input.name === name)?.link != null
-    );
-    const enabled = connected && !ui.disposed && !ui.loading && !ui.importing && !ui.samImportJob;
-    if (ui.loadButton) {
-      ui.loadButton.disabled = !enabled;
-      ui.loadButton.style.opacity = enabled ? "1" : ".45";
-      ui.loadButton.style.cursor = enabled ? "pointer" : "default";
-    }
-    const captureEnabled = !ui.disposed && !ui.loading && !ui.importing && !ui.samImportJob;
-    if (ui.captureButton) {
-      ui.captureButton.disabled = !captureEnabled;
-      ui.captureButton.style.opacity = captureEnabled ? "1" : ".45";
-      ui.captureButton.style.cursor = captureEnabled ? "pointer" : "default";
-    }
-  };
-
-  ui.mincoreExecuted = (event) => {
-    if (String(event?.detail?.node) === String(node.id)) {
-      const renderWidget = ui.widget("render_data");
-      if (renderWidget) renderWidget.value = "";
-    }
-  };
-  api.addEventListener?.("executed", ui.mincoreExecuted);
-
-  const baseDispose = ui.dispose.bind(ui);
-  ui.dispose = () => {
-    if (ui.disposed) return;
-    try {
-      api.removeEventListener?.("executed", ui.mincoreExecuted);
-    } catch {
-      // ignore
-    }
-    try {
-      baseDispose();
-    } finally {
-      try {
-        ui.renderer?.forceContextLoss?.();
-      } catch {
-        // ignore
-      }
-    }
-  };
-
-  ui.updateLoadButton();
+function canImport(ui, node) {
+  const connected = ["multi_pose_a", "multi_pose_b"].some(
+    (name) => node.inputs?.find((input) => input.name === name)?.link != null
+  );
+  return connected && !ui.disposed && !ui.loading && !ui.importing && !ui.samImportJob;
 }
 
-function cameraLayout(people) {
-  if (!people.length) return null;
-  if (!people.every((person) => finiteVector(person.cam_t, 3))) return null;
-  const xs = people.map((person) => person.cam_t[0]);
-  const zs = people.map((person) => -person.cam_t[2]);
-  const centerX = xs.reduce((sum, value) => sum + value, 0) / xs.length;
-  const centerZ = zs.reduce((sum, value) => sum + value, 0) / zs.length;
-  return people.map((_, index) => ({ x: xs[index] - centerX, z: zs[index] - centerZ }));
+function canCapture(ui) {
+  return !ui.disposed && !ui.loading && !ui.importing && !ui.samImportJob;
 }
 
-function sideBySideLayout(count, spacing) {
-  const step = Number.isFinite(spacing) && spacing > 0 ? spacing : 1.2;
-  return Array.from({ length: count }, (_, index) => ({
-    x: (index - (count - 1) / 2) * step,
-    z: 0,
-  }));
-}
-
-function fitCamera(ui, node, positions) {
-  const width = Number(widgetValue(node, "width", 768));
-  const height = Number(widgetValue(node, "height", 1024));
-  const aspect = width > 0 && height > 0 ? width / height : 0.75;
-  const fov = (Number.isFinite(ui.camera?.fov) ? ui.camera.fov : 36) * (Math.PI / 180);
-  const maxX = Math.max(0.8, ...positions.map((position) => Math.abs(position.x)));
-  const maxZ = Math.max(0, ...positions.map((position) => Math.abs(position.z)));
-  const distance = Math.max(4.6, maxX / Math.max(0.15, Math.tan(fov / 2) * aspect) + 1.0, maxZ + 2.0);
-  if (ui.camera) ui.camera.position.set(0, 1.2, distance);
-  if (ui.orbit) {
-    ui.orbit.target.set(0, 0.95, 0);
-    ui.orbit.update();
-  }
-}
-
-async function applyImportedPoses(ui, node, people) {
-  const genderA = ["female", "male"].includes(widgetValue(node, "body_a", "female"))
-    ? widgetValue(node, "body_a", "female")
-    : "female";
-  const genderB = ["female", "male"].includes(widgetValue(node, "body_b", "female"))
-    ? widgetValue(node, "body_b", "female")
-    : "female";
-  const genders = [...new Set([genderA, genderB])];
-  const prepared = new Map();
-  for (const gender of genders) {
-    prepared.set(gender, await ui.prepareBody({ body: gender, source: "MHR" }));
-  }
-
-  const previous = ui.snapshot();
-  const previousPose = ui.widget("pose_data")?.value ?? EMPTY_SCENE;
-  ui.record();
-  ui.loading = true;
-  const bodies = [];
+function refreshCapture(ui) {
+  if (!canCapture(ui)) return;
   try {
-    ui.clearBodies();
-    for (const [index, person] of people.entries()) {
-      const gender = person.input === "b" ? genderB : genderA;
-      const body = ui.createBody(
-        prepared.get(gender),
-        { body_color: BODY_COLORS[index % BODY_COLORS.length] },
-        `sam3d-${String(person.request_id ?? "").slice(0, 8)}-${person.input ?? "x"}-${person.index ?? index}`
-      );
-      ui.applySAMPose(body, person);
-      if (person.label) body.shapeControl.modelButton.textContent = `◈ ${person.label}`;
-      bodies.push({ body, person, index });
-    }
-
-    const requestedLayout = widgetValue(node, "layout", "side_by_side");
-    const positions =
-      (requestedLayout === "camera" ? cameraLayout(people) : null) ??
-      sideBySideLayout(people.length, Number(widgetValue(node, "spacing", 1.2)));
-
-    bodies.forEach(({ body }, index) => {
-      const position = positions[index];
-      body.rootControl.position.set(position.x, 0, position.z);
-      body.rootControl.updateMatrixWorld(true);
-    });
-
-    fitCamera(ui, node, positions);
-    if (bodies.length) {
-      ui.activateBody(bodies[0].body);
-      ui.selectObject(bodies[0].body.rootControl);
-    }
-    ui.loading = false;
-    ui.importing = false;
-    ui.resize();
     ui.commit();
-    ui.record();
-    const renderWidget = ui.widget("render_data");
-    if (renderWidget) renderWidget.value = "";
-    const tree = ui.modelTree;
-    if (tree?.branch?.hidden) tree.expand?.click?.();
-    ui.note.textContent = `Wczytano ${people.length} poz. Zakolejkuj workflow, aby wyrenderować obrazy.`;
-    return true;
+    ui.capture();
+    const length = ui.widget("render_data")?.value?.length ?? 0;
+    ui.setStatus(`Capture gotowy (${Math.max(1, Math.round(length / 1024))} KB). Zakolejkuj workflow.`);
   } catch (error) {
-    ui.loading = false;
-    ui.importing = false;
-    try {
-      await ui.load(previous);
-    } catch {
-      const poseWidget = ui.widget("pose_data");
-      if (poseWidget) poseWidget.value = previousPose;
-    }
-    throw error;
-  } finally {
-    ui.updateLoadButton?.();
+    ui.setStatus(`Capture nie powiódł się: ${error.message}`);
   }
+  ui.notifyUiChanged();
 }
 
 async function loadFromInputs(ui, node) {
   if (ui.disposed || ui.importing || ui.loading) return;
-  if (ui.poseJob) {
-    ui.note.textContent = "Poczekaj na zakończenie Get pose.";
-    return;
-  }
 
   let links;
   try {
@@ -504,34 +331,73 @@ async function loadFromInputs(ui, node) {
     }
     await ui.ready;
   } catch (error) {
-    ui.note.textContent = `Nie można wczytać póz: ${error.message}`;
+    if (!ui.disposed) ui.setStatus(`Nie można wczytać póz: ${error.message}`);
     return;
   }
+  if (ui.disposed) return;
 
   const requestId = crypto.randomUUID();
   ui.importing = true;
   ui.samImportJob = requestId;
-  ui.updateLoadButton();
+  ui.notifyUiChanged();
   try {
-    ui.note.textContent = "Wczytywanie póz: przygotowanie promptu…";
+    ui.setStatus("Wczytywanie póz: przygotowanie promptu…");
     // NKDMaskPainter saves its hidden layer with a 300 ms debounce.
     await new Promise((resolve) => setTimeout(resolve, MASK_DEBOUNCE_MS));
     const { output, sinkId } = await buildImportPrompt(node, links, requestId);
-    ui.note.textContent = "Wczytywanie póz: kolejkowanie SAM…";
+    ui.setStatus("Wczytywanie póz: kolejkowanie SAM…");
     const promptId = await queueImportPrompt(output);
-    ui.note.textContent = "Wczytywanie póz: oczekiwanie na SAM…";
+    ui.setStatus("Wczytywanie póz: oczekiwanie na SAM…");
     const payload = await waitForImport(ui, promptId, sinkId, requestId);
     const people = validatePayload(payload, requestId);
-    ui.note.textContent = "Wczytywanie póz: aplikowanie…";
-    await applyImportedPoses(ui, node, people);
+    ui.setStatus("Wczytywanie póz: aplikowanie…");
+    await ui.importPoses(people, {
+      bodyA: widgetValue(node, "body_a", "female"),
+      bodyB: widgetValue(node, "body_b", "female"),
+      layout: widgetValue(node, "layout", "side_by_side"),
+      spacing: Number(widgetValue(node, "spacing", 1.2)),
+    });
   } catch (error) {
     console.error("[Min-Core] Import póz nie powiódł się.", error);
-    ui.note.textContent = `Wczytywanie póz nie powiodło się: ${error.message}`;
+    if (!ui.disposed) ui.setStatus(`Wczytywanie póz nie powiodło się: ${error.message}`);
   } finally {
     if (ui.samImportJob === requestId) ui.samImportJob = null;
     ui.importing = false;
-    ui.updateLoadButton();
+    if (!ui.disposed) ui.notifyUiChanged();
   }
+}
+
+function installEditorActions(ui, node) {
+  ui.addToolbarAction({
+    id: "load",
+    label: "Wczytaj pozy z wejść",
+    title: "Uruchamia tylko gałęzie SAM podłączone do pose A/B i wczytuje wynik do edytora.",
+    fontWeight: "600",
+    isEnabled: () => canImport(ui, node),
+    onClick: () => loadFromInputs(ui, node),
+  });
+  ui.addToolbarAction({
+    id: "capture",
+    label: "Odśwież capture",
+    title: "Ręcznie odświeża obraz i mapy głębi. Kolejka robi to automatycznie.",
+    isEnabled: () => canCapture(ui),
+    onClick: () => refreshCapture(ui),
+  });
+  const executedHandler = (event) => {
+    if (String(event?.detail?.node) === String(node.id)) {
+      const renderWidget = ui.widget("render_data");
+      if (renderWidget) renderWidget.value = "";
+    }
+  };
+  api.addEventListener?.("executed", executedHandler);
+  ui.onDispose(() => {
+    try {
+      api.removeEventListener?.("executed", executedHandler);
+    } catch {
+      // ignore
+    }
+  });
+  ui.notifyUiChanged();
 }
 
 function hookWidgets(node, getUI) {
@@ -566,7 +432,7 @@ function hookWidgets(node, getUI) {
       ui.capture();
       if (!renderWidget.value) {
         throw new Error(
-          "Nie udało się wykonać capture 3D Pose Editor. Otwórz edytor, kliknij „Odśwież capture” i zakolejkuj ponownie."
+          "Nie udało się wykonać capture 3D Pose Editor. Odśwież stronę lub kliknij „Odśwież capture” w oknie edytora i zakolejkuj ponownie."
         );
       }
       return renderWidget.value;
@@ -580,7 +446,7 @@ function hookWidgets(node, getUI) {
     item.callback = (...args) => {
       previous?.apply(item, args);
       const ui = getUI();
-      ui?.resize();
+      ui?.onResolutionChanged?.();
       ui?.commit();
     };
   }
@@ -604,11 +470,12 @@ app.registerExtension({
       const dom = this.addDOMWidget("pose_editor_min", "div", root, {
         serialize: false,
         hideOnZoom: false,
-        getMinHeight: () => 360,
+        getMinHeight: () => 300,
       });
       dom.serialize = false;
 
       hookWidgets(this, () => ui);
+      this._mincoreUpdateLoad = () => ui?.notifyUiChanged?.();
 
       const node = this;
       const setup = async () => {
@@ -616,26 +483,22 @@ app.registerExtension({
           await editorPromise;
           if (node._mincoreRemoved) return;
           if (!Pose3DEditorUI) throw editorLoadError ?? new Error("Brak klasy edytora 3D.");
-          root.replaceChildren();
           ui = new Pose3DEditorUI(node, root);
           node._pose3d = ui;
-          installMinEditor(ui, node);
+          installEditorActions(ui, node);
           const initialReady = ui.ready;
           initialReady?.catch?.(() => {});
-          ui.ready = ui.load();
-          ui.ready?.catch?.(() => {});
-          ui.ready?.then?.(() => {
+          initialReady?.then?.(() => {
             if (ui.disposed || ui.loading) return;
             if (!ui.bodies.length) {
-              ui.note.textContent =
-                "Edytor gotowy. Podłącz SAM do Pose A/B i kliknij „Wczytaj pozy z wejść”.";
+              ui.setStatus("Edytor gotowy. Podłącz SAM do Pose A/B i kliknij „Wczytaj pozy z wejść”.");
             } else {
-              ui.note.textContent = "Edytor gotowy. Capture odświeży się automatycznie przy kolejce.";
+              ui.setStatus("Edytor gotowy. Capture odświeży się automatycznie przy kolejce.");
             }
             console.info(`[Min-Core] 3D Pose Editor Min v${EDITOR_MIN_VERSION} ready.`, { node: node.id });
           });
-          ui.updateLoadButton?.();
-          node.setSize([940, Math.max(820, node.computeSize?.()[1] || 0)]);
+          ui.notifyUiChanged();
+          node.setSize([520, Math.max(660, node.computeSize?.()[1] || 0)]);
         } catch (error) {
           console.error("[Min-Core] Nie można utworzyć edytora 3D.", error);
           root.replaceChildren();
@@ -648,15 +511,13 @@ app.registerExtension({
       };
       setup();
 
-      const onConnectionsChange = nodeType.prototype.onConnectionsChange;
-      // Store our handler on the node so onConfigure can refresh it too.
-      this._mincoreUpdateLoad = () => ui?.updateLoadButton?.();
       if (!nodeType.prototype._mincoreConnectionsHooked) {
         nodeType.prototype._mincoreConnectionsHooked = true;
+        const onConnectionsChange = nodeType.prototype.onConnectionsChange;
         nodeType.prototype.onConnectionsChange = function (...args) {
           const result = onConnectionsChange?.apply(this, args);
           this._mincoreUpdateLoad?.();
-          this._pose3d?.updateLoadButton?.();
+          this._pose3d?.notifyUiChanged?.();
           return result;
         };
       }
@@ -667,11 +528,8 @@ app.registerExtension({
       const result = onConfigure?.apply(this, info, ...args);
       ensureIO(this);
       hookWidgets(this, () => this._pose3d ?? null);
-      this._pose3d?.updateLoadButton?.();
-      if (this._pose3d) {
-        this._pose3d.ready = this._pose3d.load();
-        this._pose3d.ready?.catch?.(() => {});
-      }
+      this._pose3d?.notifyUiChanged?.();
+      if (this._pose3d) this._pose3d.reload?.();
       return result;
     };
 
@@ -685,6 +543,19 @@ app.registerExtension({
       }
       this._pose3d = null;
       return onRemoved?.apply(this, arguments);
+    };
+
+    const originalGetExtraMenuOptions = nodeType.prototype.getExtraMenuOptions;
+    nodeType.prototype.getExtraMenuOptions = function (...args) {
+      const result = originalGetExtraMenuOptions?.apply(this, args);
+      const options = args[1];
+      if (Array.isArray(options)) {
+        options.push({
+          content: "Otwórz edytor 3D",
+          callback: () => this._pose3d?.openWindow?.(),
+        });
+      }
+      return result;
     };
   },
 });
