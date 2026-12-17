@@ -352,10 +352,7 @@ async function loadFromInputs(ui, node) {
     const people = validatePayload(payload, requestId);
     ui.setStatus("Loading poses: applying…");
     await ui.importPoses(people, {
-      bodyA: widgetValue(node, "body_a", "female"),
-      bodyB: widgetValue(node, "body_b", "female"),
       layout: widgetValue(node, "layout", "side_by_side"),
-      spacing: Number(widgetValue(node, "spacing", 1.2)),
     });
   } catch (error) {
     console.error("[Min-Core] Pose import failed.", error);

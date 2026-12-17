@@ -1233,14 +1233,10 @@ export class Pose3DCore {
         this.emit('render');
     }
 
-    async importPoses(people, { bodyA = 'female', bodyB = 'female', layout = 'side_by_side', spacing = 1.2 } = {}) {
+    async importPoses(people, { layout = 'side_by_side' } = {}) {
         if (this.disposed) throw Error('The 3D editor has been closed.');
         if (this.loading) throw Error('The editor is busy.');
-        const genderA = ['female', 'male'].includes(bodyA) ? bodyA : 'female';
-        const genderB = ['female', 'male'].includes(bodyB) ? bodyB : 'female';
-        const genders = [...new Set([genderA, genderB])];
-        const prepared = new Map();
-        for (const gender of genders) prepared.set(gender, await this.prepareBody({ body: gender, source: 'MHR' }));
+        const prepared = await this.prepareBody({ body: 'female', source: 'MHR' });
         const previous = this.snapshot();
         const previousPose = this.widget('pose_data')?.value ?? EMPTY_SCENE_JSON;
         this.record();
@@ -1249,9 +1245,8 @@ export class Pose3DCore {
         try {
             this.clearBodies();
             for (const [index, person] of people.entries()) {
-                const gender = person.input === 'b' ? genderB : genderA;
                 const body = this.createBody(
-                    prepared.get(gender),
+                    prepared,
                     { body_color: BODY_COLORS[index % BODY_COLORS.length] },
                     `sam3d-${String(person.request_id ?? '').slice(0, 8)}-${person.input ?? 'x'}-${person.index ?? index}`,
                 );
@@ -1259,7 +1254,7 @@ export class Pose3DCore {
                 if (person.label) body.label = person.label;
                 bodies.push({ body, person, index });
             }
-            const positions = (layout === 'camera' ? this.cameraLayout(people) : null) ?? this.sideBySideLayout(people.length, Number(spacing));
+            const positions = (layout === 'camera' ? this.cameraLayout(people) : null) ?? this.sideBySideLayout(people.length);
             bodies.forEach(({ body }, index) => {
                 const position = positions[index];
                 body.rootControl.position.set(position.x, 0, position.z);

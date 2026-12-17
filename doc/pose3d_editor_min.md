@@ -30,23 +30,23 @@ runtime, and no other custom node pack is required for the editor. See
 1. Add **3D Pose Editor Min**.
 2. Connect the `multi_mesh_data` output of one **SAM 3D Body Process Multiple**
    node to **Pose A**, and the second one to **Pose B**.
-3. Set **Body A** / **Body B** to `female` or `male` as appropriate.
-4. Choose **Layout**:
-   - `side_by_side` (default) places the characters next to each other.
+3. Choose **Layout**:
+   - `side_by_side` (default) places the characters next to each other with a
+     fixed 1.2 m spacing.
    - `camera` uses the SAM `pred_cam_t` positions. This is experimental and
      assumes both SAM outputs share the same source image/camera.
-5. Click **Open 3D Editor** in the node (or use the node context menu entry
+4. Click **Open 3D Editor** in the node (or use the node context menu entry
    **Open 3D Editor**) to open the dedicated editor window.
-6. In the window toolbar click **Load poses from inputs**. The node queues a small
+5. In the window toolbar click **Load poses from inputs**. The node queues a small
    temporary prompt that contains only the two SAM branches and an internal
    converter. Existing results are reused when ComfyUI has them cached.
-7. Edit the bodies in the window: select a joint/limb/IK target, use **W / E /
+6. Edit the bodies in the window: select a joint/limb/IK target, use **W / E /
    R** or the transform tools, adjust shape sliders, move the root, change body
    color/root size, lighting, floor and outline visibility.
-8. Optional: use **Refresh capture** in the window toolbar to force a browser
+7. Optional: use **Refresh capture** in the window toolbar to force a browser
    render capture and verify that the editor can produce images. The status
    line shows the capture size when it succeeds.
-9. Queue the workflow. The editor renders the current scene into the `images`,
+8. Queue the workflow. The editor renders the current scene into the `images`,
    `openpose`, `depth`, `normal` and `color_id` outputs.
 
 ### Node preview vs. editor window
@@ -92,9 +92,8 @@ finished loading.
 - **multi_pose_a** / **multi_pose_b** (optional, lazy) - SAM 3D Body
   `SAM3D_MULTI_OUTPUT` values. They are only used by the **Load poses from
   inputs** action in the editor window, not by normal editor execution.
-- **body_a** / **body_b** - MHR body preset for the imported characters.
-- **layout** - `side_by_side` or `camera`.
-- **spacing** - distance in metres for `side_by_side`.
+- **layout** - `side_by_side` or `camera`. Imported characters always use the
+  female MHR body preset; use the shape sliders in the editor to adjust them.
 - **pose_data** - hidden scene state.
 - **render_data** - hidden browser capture.
 
