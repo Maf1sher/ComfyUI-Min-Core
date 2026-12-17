@@ -82,8 +82,8 @@ export class Pose3DEditorWindow {
         const close = document.createElement('button');
         close.type = 'button';
         close.className = 'mcore-p3d-close';
-        close.title = 'Zamknij okno (Esc)';
-        close.setAttribute('aria-label', 'Zamknij okno');
+        close.title = 'Close window (Esc)';
+        close.setAttribute('aria-label', 'Close window');
         close.textContent = '×';
         close.addEventListener('click', () => this.close(), { signal: this.abort.signal });
         headerActions.append(close);

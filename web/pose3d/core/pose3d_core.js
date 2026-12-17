@@ -1214,8 +1214,8 @@ export class Pose3DCore {
     }
 
     async importPoses(people, { bodyA = 'female', bodyB = 'female', layout = 'side_by_side', spacing = 1.2 } = {}) {
-        if (this.disposed) throw Error('Edytor 3D został zamknięty.');
-        if (this.loading) throw Error('Edytor jest zajęty.');
+        if (this.disposed) throw Error('The 3D editor has been closed.');
+        if (this.loading) throw Error('The editor is busy.');
         const genderA = ['female', 'male'].includes(bodyA) ? bodyA : 'female';
         const genderB = ['female', 'male'].includes(bodyB) ? bodyB : 'female';
         const genders = [...new Set([genderA, genderB])];
@@ -1261,7 +1261,7 @@ export class Pose3DCore {
             this.record();
             const renderWidget = this.widget('render_data');
             if (renderWidget) renderWidget.value = '';
-            this.setStatus(`Wczytano ${people.length} poz. Zakolejkuj workflow, aby wyrenderować obrazy.`);
+            this.setStatus(`Loaded ${people.length} pose${people.length === 1 ? '' : 's'}. Queue the workflow to render images.`);
             return true;
         } catch (error) {
             this.setLoading(false);
@@ -1306,7 +1306,7 @@ export class Pose3DCore {
     capture() {
         if (this.loading) throw Error('Wait for the pose body to finish loading.');
         const renderer = this.captureRenderer;
-        if (!renderer) throw Error('Renderer podglądu 3D nie jest gotowy.');
+        if (!renderer) throw Error('The 3D preview renderer is not ready.');
         this.syncCameraAspect();
         for (const body of this.bodies) body.shape.assertRenderable();
         this.updateAllMarkers();
@@ -1351,7 +1351,7 @@ export class Pose3DCore {
     captureRegionPainter() {
         if (this.loading || this.disposed) throw Error('Wait for the pose body to finish loading.');
         const renderer = this.captureRenderer;
-        if (!renderer) throw Error('Renderer podglądu 3D nie jest gotowy.');
+        if (!renderer) throw Error('The 3D preview renderer is not ready.');
         this.syncCameraAspect();
         for (const body of this.bodies) body.shape.assertRenderable();
         this.updateAllMarkers();
@@ -1381,7 +1381,7 @@ export class Pose3DCore {
         try {
             this.clearBodies();
         } catch (error) {
-            console.error('[Min-Core] Błąd podczas czyszczenia sceny 3D.', error);
+            console.error('[Min-Core] Failed to clean up the 3D scene.', error);
         }
         try {
             this.renderPasses.dispose();

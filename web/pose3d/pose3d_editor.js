@@ -95,8 +95,8 @@ export class Pose3DEditor {
         const open = document.createElement('button');
         open.type = 'button';
         open.className = 'mcore-p3d-open-button';
-        open.textContent = 'Otwórz edytor 3D';
-        open.title = 'Otwórz pełny edytor 3D w osobnym oknie';
+        open.textContent = 'Open 3D Editor';
+        open.title = 'Open the full 3D editor in a separate window';
         open.addEventListener('click', event => {
             event.preventDefault();
             event.stopPropagation();
@@ -117,7 +117,7 @@ export class Pose3DEditor {
 
         const hint = document.createElement('div');
         hint.className = 'mcore-p3d-preview-hint';
-        hint.textContent = 'Kamera: LPM obrót · PPM przesuń · kółko zoom';
+        hint.textContent = 'Camera: left drag orbit · right drag pan · wheel zoom';
         host.append(hint);
     }
 
@@ -128,7 +128,7 @@ export class Pose3DEditor {
     }
 
     updatePreviewUi() {
-        if (this.core.loading && !this.core.status) this.setPreviewStatus('Ładowanie sceny 3D…');
+        if (this.core.loading && !this.core.status) this.setPreviewStatus('Loading 3D scene…');
         else this.setPreviewStatus(this.core.status ?? '');
     }
 
@@ -154,8 +154,8 @@ export class Pose3DEditor {
         try {
             this.window = new Pose3DEditorWindow(this);
         } catch (error) {
-            console.error('[Min-Core] Nie można otworzyć okna edytora 3D.', error);
-            this.setStatus(`Nie można otworzyć okna edytora 3D: ${error.message}`);
+            console.error('[Min-Core] Cannot open the 3D editor window.', error);
+            this.setStatus(`Cannot open the 3D editor window: ${error.message}`);
             return null;
         }
         return this.window;
@@ -245,7 +245,7 @@ export class Pose3DEditor {
         try {
             this.preview?.dispose();
         } catch (error) {
-            console.error('[Min-Core] Błąd podczas usuwania podglądu 3D.', error);
+            console.error('[Min-Core] Failed to dispose the 3D preview.', error);
         }
         this.core.dispose();
         try {

@@ -6,9 +6,8 @@ camera directly in the graph. All pose, shape, lighting and output settings are
 edited in a dedicated window opened from the node.
 
 Connect two `SAM3D_MULTI_OUTPUT` values, open the editor window, click
-**Wczytaj pozy z wejść** (Load poses from inputs), edit both bodies, and queue
-the workflow to render the combined image, OpenPose, depth, normal and
-color-ID passes.
+**Load poses from inputs**, edit both bodies, and queue the workflow to render
+the combined image, OpenPose, depth, normal and color-ID passes.
 
 The node is based on the 3D Pose Editor from
 [comfyui_toyxyz_test_nodes](https://github.com/toyxyz/ComfyUI_toyxyz_test_nodes).
@@ -36,15 +35,15 @@ runtime, and no other custom node pack is required for the editor. See
    - `side_by_side` (default) places the characters next to each other.
    - `camera` uses the SAM `pred_cam_t` positions. This is experimental and
      assumes both SAM outputs share the same source image/camera.
-5. Click **Otwórz edytor 3D** in the node (or use the node context menu entry
-   **Otwórz edytor 3D**) to open the dedicated editor window.
-6. In the window toolbar click **Wczytaj pozy z wejść**. The node queues a small
+5. Click **Open 3D Editor** in the node (or use the node context menu entry
+   **Open 3D Editor**) to open the dedicated editor window.
+6. In the window toolbar click **Load poses from inputs**. The node queues a small
    temporary prompt that contains only the two SAM branches and an internal
    converter. Existing results are reused when ComfyUI has them cached.
 7. Edit the bodies in the window: select a joint/limb/IK target, use **W / E /
    R** or the transform tools, adjust shape sliders, move the root, change body
    color/root size, lighting, floor and outline visibility.
-8. Optional: use **Odśwież capture** in the window toolbar to force a browser
+8. Optional: use **Refresh capture** in the window toolbar to force a browser
    render capture and verify that the editor can produce images. The status
    line shows the capture size when it succeeds.
 9. Queue the workflow. The editor renders the current scene into the `images`,
@@ -82,8 +81,8 @@ finished loading.
 
 - **width** / **height** - output resolution (64-4096).
 - **multi_pose_a** / **multi_pose_b** (optional, lazy) - SAM 3D Body
-  `SAM3D_MULTI_OUTPUT` values. They are only used by the **Wczytaj pozy z
-  wejść** action in the editor window, not by normal editor execution.
+  `SAM3D_MULTI_OUTPUT` values. They are only used by the **Load poses from
+  inputs** action in the editor window, not by normal editor execution.
 - **body_a** / **body_b** - MHR body preset for the imported characters.
 - **layout** - `side_by_side` or `camera`.
 - **spacing** - distance in metres for `side_by_side`.
@@ -127,25 +126,25 @@ Limitations:
 
 ## Troubleshooting
 
-- **"Nie można załadować edytora 3D"** - make sure the Min-Core pack files
+- **"Cannot load the 3D editor"** - make sure the Min-Core pack files
   under `web/pose3d/` are complete, restart ComfyUI and hard-refresh the page
   (Ctrl+F5). The node imports `pose3d/pose3d_editor.js` and `pose3d/pose3d.css`
   from its own extension directory.
-- **No 3D preview / no "Otwórz edytor 3D" button in the node** - the Min-Core
+- **No 3D preview / no "Open 3D Editor" button in the node** - the Min-Core
   frontend extension was not loaded (stale page) or the bundled editor import
   failed. Hard-refresh the page and check the browser console for
   `[Min-Core]`/`mincore.pose3d` errors.
 - **Editor window does not open or is blank** - check the browser console for
   WebGL errors. Close other editor windows or unused tabs to free WebGL
   contexts, hard-refresh with Ctrl+F5, and try again.
-- **"Import póz nie powiódł się"** - check the editor status line and the
+- **"Loading poses failed"** - check the editor status line and the
   ComfyUI server log. The error usually comes from a missing SAM model, a
   mismatched SAM/MHR checkpoint, or a SAM branch that is muted/bypassed.
 - **"render capture is missing"** - the browser-side capture was not included
   in the prompt. Restart ComfyUI fully after updating the node, then hard-refresh
   the ComfyUI page (Ctrl+F5) so the current Min-Core frontend extension loads.
   Make sure the node preview renders the scene and wait for the status line to
-  say the editor is ready; open the editor window and use **Odśwież capture** to
+  say the editor is ready; open the editor window and use **Refresh capture** to
   verify (the status line should show a size). Then queue from the same tab. A
   headless/API queue cannot produce `render_data`. Capture no longer requires
   the editor window to stay open during queue.

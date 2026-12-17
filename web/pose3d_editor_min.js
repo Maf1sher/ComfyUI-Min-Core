@@ -18,14 +18,14 @@ const editorPromise = import(EDITOR_URL)
   .then((module) => {
     const EditorClass = module?.Pose3DEditorUI ?? module?.Pose3DEditor;
     if (typeof EditorClass !== "function") {
-      throw new Error("Brak eksportu Pose3DEditor w module edytora Min-Core.");
+      throw new Error("Missing Pose3DEditor export in the Min-Core editor module.");
     }
     Pose3DEditorUI = EditorClass;
     return Pose3DEditorUI;
   })
   .catch((error) => {
     editorLoadError = error;
-    console.error("[Min-Core] Nie można załadować wbudowanego edytora 3D.", error);
+    console.error("[Min-Core] Cannot load the bundled 3D editor.", error);
     throw error;
   });
 
@@ -77,7 +77,7 @@ function resolveLink(node, name) {
   const getNode = (id) => graph?.getNodeById?.(id) ?? graph?._nodes_by_id?.[id] ?? graph?._nodes?.find((item) => String(item.id) === String(id));
 
   let link = getLink(input.link);
-  if (!link) throw new Error(`Nie można odczytać połączenia ${name}.`);
+  if (!link) throw new Error(`Cannot read the ${name} connection.`);
   let source = getNode(link.origin_id);
   let slot = Number(link.origin_slot ?? 0);
 
@@ -85,20 +85,20 @@ function resolveLink(node, name) {
   // too, but the sink needs the final source id.
   const seen = new Set();
   while (source?.isVirtualNode) {
-    if (seen.has(source)) throw new Error(`Cykl w połączeniu ${name}.`);
+    if (seen.has(source)) throw new Error(`Cycle in the ${name} connection.`);
     seen.add(source);
     const nextLinkId = source.inputs?.[0]?.link;
-    if (nextLinkId == null) throw new Error(`Reroute ${name} nie ma wejścia.`);
+    if (nextLinkId == null) throw new Error(`Reroute ${name} has no input.`);
     const nextLink = getLink(nextLinkId);
-    if (!nextLink) throw new Error(`Nie można odczytać reroute ${name}.`);
+    if (!nextLink) throw new Error(`Cannot read reroute ${name}.`);
     source = getNode(nextLink.origin_id);
     slot = Number(nextLink.origin_slot ?? 0);
-    if (!source) throw new Error(`Nie znaleziono źródła reroute ${name}.`);
+    if (!source) throw new Error(`Reroute source not found for ${name}.`);
   }
 
-  if (!source) throw new Error(`Nie znaleziono źródła ${name}.`);
+  if (!source) throw new Error(`Source not found for ${name}.`);
   if (source.mode !== undefined && source.mode !== 0) {
-    throw new Error(`Źródło ${name} jest wyciszone lub bypassowane.`);
+    throw new Error(`Source ${name} is muted or bypassed.`);
   }
   return { id: String(source.id), slot, node: source };
 }
@@ -140,7 +140,7 @@ function formatPromptError(data) {
   try {
     return JSON.stringify(data).slice(0, 500);
   } catch {
-    return "Nieznany błąd kolejki.";
+    return "Unknown queue error.";
   }
 }
 
@@ -154,7 +154,7 @@ async function buildImportPrompt(node, links, requestId) {
     restore();
   }
   const output = promptResult?.output;
-  if (!output || typeof output !== "object") throw new Error("ComfyUI nie zwrócił promptu.");
+  if (!output || typeof output !== "object") throw new Error("ComfyUI did not return a prompt.");
 
   const sinkId = `mincore_import_${requestId}`;
   const sinkInputs = { request_id: requestId };
@@ -162,7 +162,7 @@ async function buildImportPrompt(node, links, requestId) {
   for (const [label, link] of [["a", links.a], ["b", links.b]]) {
     if (!link) continue;
     const source = output[link.id];
-    if (!source) throw new Error(`Brak node'a SAM ${label.toUpperCase()} w prompcie.`);
+    if (!source) throw new Error(`Missing SAM ${label.toUpperCase()} node in the prompt.`);
     sinkInputs[`multi_pose_${label}`] = [link.id, link.slot];
     const modelRef = source.inputs?.model;
     if (Array.isArray(modelRef) && modelRef.length === 2 && output[String(modelRef[0])]) {
@@ -175,7 +175,7 @@ async function buildImportPrompt(node, links, requestId) {
     const key = String(id);
     if (keep.has(key)) return;
     const entry = output[key];
-    if (!entry) throw new Error(`Brak node'a ${key} w prompcie importu.`);
+    if (!entry) throw new Error(`Missing node ${key} in the import prompt.`);
     keep.add(key);
     const visitInput = (value) => {
       if (!Array.isArray(value)) return;
@@ -195,7 +195,7 @@ async function buildImportPrompt(node, links, requestId) {
 
   if (links.a) visit(links.a.id);
   if (links.b) visit(links.b.id);
-  if (keep.size === 0) throw new Error("Brak gałęzi SAM do importu.");
+  if (keep.size === 0) throw new Error("No SAM branch to import.");
 
   const pruned = {};
   for (const id of keep) pruned[id] = output[id];
@@ -219,7 +219,7 @@ async function queueImportPrompt(prompt) {
   });
   const queued = await response.json();
   if (!response.ok) throw new Error(formatPromptError(queued));
-  if (!queued?.prompt_id) throw new Error("ComfyUI nie zwrócił prompt_id.");
+  if (!queued?.prompt_id) throw new Error("ComfyUI did not return a prompt_id.");
   return queued.prompt_id;
 }
 
@@ -231,39 +231,39 @@ async function waitForImport(ui, promptId, sinkId, requestId) {
     const history = (await response.json())[promptId];
     const payload = history?.outputs?.[sinkId]?.mincore_sam_poses?.[0];
     if (payload) {
-      if (payload.request_id !== requestId) throw new Error("Otrzymano wynik innego importu.");
+      if (payload.request_id !== requestId) throw new Error("Received a result from a different import.");
       return payload;
     }
     const messages = history?.status?.messages ?? [];
     const failure = messages.find(([type]) => type === "execution_error" || type === "execution_interrupted");
-    if (failure) throw new Error(failure[1]?.exception_message ?? "Import póz został przerwany.");
-    if (history?.status?.completed) throw new Error("Import zakończył się bez wyniku.");
-    if (Date.now() > deadline) throw new Error("Import póz przekroczył limit czasu.");
+    if (failure) throw new Error(failure[1]?.exception_message ?? "Pose import was interrupted.");
+    if (history?.status?.completed) throw new Error("Import completed without a result.");
+    if (Date.now() > deadline) throw new Error("Pose import timed out.");
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  throw new Error("Import póz został anulowany.");
+  throw new Error("Pose import was cancelled.");
 }
 
 function validatePayload(payload, requestId) {
   if (!payload || payload.version !== 1 || payload.request_id !== requestId) {
-    throw new Error("Nieprawidłowy wynik importu póz.");
+    throw new Error("Invalid pose import result.");
   }
   if (!Array.isArray(payload.people) || payload.people.length === 0) {
-    throw new Error("Import nie zwrócił żadnych póz.");
+    throw new Error("Import returned no poses.");
   }
   if (payload.people.length > MAX_PEOPLE) {
-    throw new Error(`Za dużo póz: ${payload.people.length} (limit ${MAX_PEOPLE}).`);
+    throw new Error(`Too many poses: ${payload.people.length} (limit ${MAX_PEOPLE}).`);
   }
   for (const [index, person] of payload.people.entries()) {
     if (!person || person.version !== 1 || person.source !== "MHR") {
-      throw new Error(`Pose ${index + 1} ma nieobsługiwany format.`);
+      throw new Error(`Pose ${index + 1} has an unsupported format.`);
     }
-    if (!validShape(person.shape)) throw new Error(`Pose ${index + 1} ma nieprawidłowy shape.`);
+    if (!validShape(person.shape)) throw new Error(`Pose ${index + 1} has an invalid shape.`);
     if (!Array.isArray(person.parents) || person.parents.length !== 127) {
-      throw new Error(`Pose ${index + 1} ma nieprawidłową hierarchię.`);
+      throw new Error(`Pose ${index + 1} has an invalid hierarchy.`);
     }
     if (!Array.isArray(person.joints) || person.joints.length !== 127) {
-      throw new Error(`Pose ${index + 1} ma nieprawidłową liczbę stawów.`);
+      throw new Error(`Pose ${index + 1} has an invalid joint count.`);
     }
     for (const [jointIndex, joint] of person.joints.entries()) {
       if (
@@ -274,11 +274,11 @@ function validatePayload(payload, requestId) {
         !finiteVector(joint.scale, 3) ||
         !joint.scale.every((value) => value > 1e-6 && value <= 1000)
       ) {
-        throw new Error(`Pose ${index + 1}, joint ${jointIndex} ma nieprawidłowe transformacje.`);
+        throw new Error(`Pose ${index + 1}, joint ${jointIndex} has invalid transforms.`);
       }
     }
     if (person.cam_t !== undefined && !finiteVector(person.cam_t, 3)) {
-      throw new Error(`Pose ${index + 1} ma nieprawidłowy cam_t.`);
+      throw new Error(`Pose ${index + 1} has an invalid cam_t.`);
     }
   }
   return payload.people;
@@ -301,9 +301,9 @@ function refreshCapture(ui) {
     ui.commit();
     ui.capture();
     const length = ui.widget("render_data")?.value?.length ?? 0;
-    ui.setStatus(`Capture gotowy (${Math.max(1, Math.round(length / 1024))} KB). Zakolejkuj workflow.`);
+    ui.setStatus(`Capture ready (${Math.max(1, Math.round(length / 1024))} KB). Queue the workflow.`);
   } catch (error) {
-    ui.setStatus(`Capture nie powiódł się: ${error.message}`);
+    ui.setStatus(`Capture failed: ${error.message}`);
   }
   ui.notifyUiChanged();
 }
@@ -318,20 +318,20 @@ async function loadFromInputs(ui, node) {
       b: resolveLink(node, "multi_pose_b"),
     };
     if (!links.a && !links.b) {
-      throw new Error("Podłącz co najmniej jedno wyjście SAM 3D Body Process Multiple do Pose A lub Pose B.");
+      throw new Error("Connect at least one SAM 3D Body Process Multiple output to Pose A or Pose B.");
     }
     if (links.a && links.b && links.a.id === links.b.id && links.a.slot === links.b.slot) {
-      throw new Error("Pose A i Pose B wskazują to samo wyjście. Podłącz dwa różne wyniki SAM.");
+      throw new Error("Pose A and Pose B point to the same output. Connect two different SAM results.");
     }
     if (ui.bodies.length > 0) {
       const confirmed = window.confirm(
-        "Zastąpić obecne pozy w edytorze pozami z wejść SAM? Możesz cofnąć zmianę przyciskiem Undo."
+        "Replace the current poses in the editor with the SAM inputs? You can undo this change with Undo."
       );
       if (!confirmed) return;
     }
     await ui.ready;
   } catch (error) {
-    if (!ui.disposed) ui.setStatus(`Nie można wczytać póz: ${error.message}`);
+    if (!ui.disposed) ui.setStatus(`Cannot load poses: ${error.message}`);
     return;
   }
   if (ui.disposed) return;
@@ -341,16 +341,16 @@ async function loadFromInputs(ui, node) {
   ui.samImportJob = requestId;
   ui.notifyUiChanged();
   try {
-    ui.setStatus("Wczytywanie póz: przygotowanie promptu…");
+    ui.setStatus("Loading poses: preparing prompt…");
     // NKDMaskPainter saves its hidden layer with a 300 ms debounce.
     await new Promise((resolve) => setTimeout(resolve, MASK_DEBOUNCE_MS));
     const { output, sinkId } = await buildImportPrompt(node, links, requestId);
-    ui.setStatus("Wczytywanie póz: kolejkowanie SAM…");
+    ui.setStatus("Loading poses: queuing SAM…");
     const promptId = await queueImportPrompt(output);
-    ui.setStatus("Wczytywanie póz: oczekiwanie na SAM…");
+    ui.setStatus("Loading poses: waiting for SAM…");
     const payload = await waitForImport(ui, promptId, sinkId, requestId);
     const people = validatePayload(payload, requestId);
-    ui.setStatus("Wczytywanie póz: aplikowanie…");
+    ui.setStatus("Loading poses: applying…");
     await ui.importPoses(people, {
       bodyA: widgetValue(node, "body_a", "female"),
       bodyB: widgetValue(node, "body_b", "female"),
@@ -358,8 +358,8 @@ async function loadFromInputs(ui, node) {
       spacing: Number(widgetValue(node, "spacing", 1.2)),
     });
   } catch (error) {
-    console.error("[Min-Core] Import póz nie powiódł się.", error);
-    if (!ui.disposed) ui.setStatus(`Wczytywanie póz nie powiodło się: ${error.message}`);
+    console.error("[Min-Core] Pose import failed.", error);
+    if (!ui.disposed) ui.setStatus(`Loading poses failed: ${error.message}`);
   } finally {
     if (ui.samImportJob === requestId) ui.samImportJob = null;
     ui.importing = false;
@@ -370,16 +370,16 @@ async function loadFromInputs(ui, node) {
 function installEditorActions(ui, node) {
   ui.addToolbarAction({
     id: "load",
-    label: "Wczytaj pozy z wejść",
-    title: "Uruchamia tylko gałęzie SAM podłączone do pose A/B i wczytuje wynik do edytora.",
+    label: "Load poses from inputs",
+    title: "Runs only the SAM branches connected to Pose A/B and loads the result into the editor.",
     fontWeight: "600",
     isEnabled: () => canImport(ui, node),
     onClick: () => loadFromInputs(ui, node),
   });
   ui.addToolbarAction({
     id: "capture",
-    label: "Odśwież capture",
-    title: "Ręcznie odświeża obraz i mapy głębi. Kolejka robi to automatycznie.",
+    label: "Refresh capture",
+    title: "Manually refreshes the render and depth maps. Queuing does this automatically.",
     isEnabled: () => canCapture(ui),
     onClick: () => refreshCapture(ui),
   });
@@ -416,7 +416,7 @@ function hookWidgets(node, getUI) {
   if (poseWidget) {
     poseWidget.serializeValue = async () => {
       const ui = getUI();
-      if (!ui) throw new Error("Edytor 3D jeszcze się ładuje. Spróbuj ponownie po chwili.");
+      if (!ui) throw new Error("The 3D editor is still loading. Try again in a moment.");
       await ui.ready;
       ui.commit();
       return poseWidget.value;
@@ -427,12 +427,12 @@ function hookWidgets(node, getUI) {
   if (renderWidget) {
     renderWidget.serializeValue = async () => {
       const ui = getUI();
-      if (!ui) throw new Error("Edytor 3D jeszcze się ładuje. Spróbuj ponownie po chwili.");
+      if (!ui) throw new Error("The 3D editor is still loading. Try again in a moment.");
       await ui.ready;
       ui.capture();
       if (!renderWidget.value) {
         throw new Error(
-          "Nie udało się wykonać capture 3D Pose Editor. Odśwież stronę lub kliknij „Odśwież capture” w oknie edytora i zakolejkuj ponownie."
+          "Failed to capture the 3D Pose Editor. Refresh the page or click \"Refresh capture\" in the editor window and queue again."
         );
       }
       return renderWidget.value;
@@ -465,7 +465,7 @@ app.registerExtension({
       this.type ??= NODE_TYPE;
       let ui = null;
       const root = document.createElement("div");
-      root.textContent = "Ładowanie edytora 3D…";
+      root.textContent = "Loading 3D editor…";
       root.style.cssText = "padding:12px;color:#bbb;font:12px sans-serif";
       const dom = this.addDOMWidget("pose_editor_min", "div", root, {
         serialize: false,
@@ -482,7 +482,7 @@ app.registerExtension({
         try {
           await editorPromise;
           if (node._mincoreRemoved) return;
-          if (!Pose3DEditorUI) throw editorLoadError ?? new Error("Brak klasy edytora 3D.");
+          if (!Pose3DEditorUI) throw editorLoadError ?? new Error("Missing 3D editor class.");
           ui = new Pose3DEditorUI(node, root);
           node._pose3d = ui;
           installEditorActions(ui, node);
@@ -491,22 +491,22 @@ app.registerExtension({
           initialReady?.then?.(() => {
             if (ui.disposed || ui.loading) return;
             if (!ui.bodies.length) {
-              ui.setStatus("Edytor gotowy. Podłącz SAM do Pose A/B i kliknij „Wczytaj pozy z wejść”.");
+              ui.setStatus("Editor ready. Connect SAM to Pose A/B and click \"Load poses from inputs\".");
             } else {
-              ui.setStatus("Edytor gotowy. Capture odświeży się automatycznie przy kolejce.");
+              ui.setStatus("Editor ready. Capture refreshes automatically when queuing.");
             }
             console.info(`[Min-Core] 3D Pose Editor Min v${EDITOR_MIN_VERSION} ready.`, { node: node.id });
           });
           ui.notifyUiChanged();
           node.setSize([520, Math.max(660, node.computeSize?.()[1] || 0)]);
         } catch (error) {
-          console.error("[Min-Core] Nie można utworzyć edytora 3D.", error);
+          console.error("[Min-Core] Cannot create the 3D editor.", error);
           root.replaceChildren();
           root.style.cssText = "padding:12px;color:#f2a0a0;font:12px sans-serif;line-height:1.5";
           root.textContent =
-            "Nie można załadować edytora 3D. Sprawdź, czy pliki paczki Min-Core w web/pose3d " +
-            "są kompletne i odśwież stronę (Ctrl+F5). " +
-            (error?.message ? `Szczegóły: ${error.message}` : "");
+            "Cannot load the 3D editor. Make sure the Min-Core pack files under web/pose3d " +
+            "are complete and refresh the page (Ctrl+F5). " +
+            (error?.message ? `Details: ${error.message}` : "");
         }
       };
       setup();
@@ -539,7 +539,7 @@ app.registerExtension({
       try {
         this._pose3d?.dispose?.();
       } catch (error) {
-        console.error("[Min-Core] Błąd podczas usuwania edytora 3D.", error);
+        console.error("[Min-Core] Error while removing the 3D editor.", error);
       }
       this._pose3d = null;
       return onRemoved?.apply(this, arguments);
@@ -551,7 +551,7 @@ app.registerExtension({
       const options = args[1];
       if (Array.isArray(options)) {
         options.push({
-          content: "Otwórz edytor 3D",
+          content: "Open 3D Editor",
           callback: () => this._pose3d?.openWindow?.(),
         });
       }
