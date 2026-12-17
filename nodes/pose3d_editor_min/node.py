@@ -157,8 +157,7 @@ class MinCore_Pose3DEditor(io.ComfyNode):
             category="Min-Core",
             description=(
                 "Edits two SAM 3D Body poses in one browser 3D scene. "
-                "Use 'Load poses from inputs' to import the connected SAM outputs. "
-                "Requires the comfyui_toyxyz_test_nodes 3D editor assets."
+                "Use 'Load poses from inputs' to import the connected SAM outputs."
             ),
             inputs=[
                 io.Int.Input(

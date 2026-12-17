@@ -4,7 +4,7 @@ import { api } from "/scripts/api.js";
 const EXTENSION_NAME = "mincore.pose3d";
 const NODE_TYPE = "MinCore_Pose3DEditor";
 const SINK_TYPE = "MinCore_Pose3DMultiImport";
-const EDITOR_URL = "/extensions/comfyui_toyxyz_test_nodes/pose3d_editor.js";
+const EDITOR_URL = new URL("./pose3d/pose3d_editor.js", import.meta.url).href;
 const EDITOR_MIN_VERSION = "1.0.1";
 const MAX_PEOPLE = 8;
 const IMPORT_TIMEOUT_MS = 20 * 60 * 1000;
@@ -30,14 +30,14 @@ let editorLoadError = null;
 const editorPromise = import(EDITOR_URL)
   .then((module) => {
     if (typeof module?.Pose3DEditorUI !== "function") {
-      throw new Error("Brak eksportu Pose3DEditorUI w comfyui_toyxyz_test_nodes.");
+      throw new Error("Brak eksportu Pose3DEditorUI w module edytora Min-Core.");
     }
     Pose3DEditorUI = module.Pose3DEditorUI;
     return Pose3DEditorUI;
   })
   .catch((error) => {
     editorLoadError = error;
-    console.error("[Min-Core] Nie można załadować edytora 3D z comfyui_toyxyz_test_nodes.", error);
+    console.error("[Min-Core] Nie można załadować wbudowanego edytora 3D.", error);
     throw error;
   });
 
@@ -298,9 +298,6 @@ function validatePayload(payload, requestId) {
 
 function installMinEditor(ui, node) {
   if (!ui) return;
-  if (ui.getPoseButton) ui.getPoseButton.style.display = "none";
-  if (ui.poseFile) ui.poseFile.remove();
-
   ui.importing = false;
   ui.loadButton = ui.button("Wczytaj pozy z wejść", () => loadFromInputs(ui, node));
   ui.loadButton.title = "Uruchamia tylko gałęzie SAM podłączone do pose A/B i wczytuje wynik do edytora.";
@@ -319,9 +316,9 @@ function installMinEditor(ui, node) {
   });
   ui.captureButton.title = "Ręcznie odświeża obraz i mapy głębi. Kolejka robi to automatycznie.";
 
-  const baseUpdateGetPose = ui.updateGetPoseButton.bind(ui);
-  ui.updateGetPoseButton = () => {
-    baseUpdateGetPose();
+  const baseUpdateActionButtons = ui.updateActionButtons.bind(ui);
+  ui.updateActionButtons = () => {
+    baseUpdateActionButtons();
     ui.updateLoadButton();
   };
 
@@ -329,8 +326,7 @@ function installMinEditor(ui, node) {
     const connected = ["multi_pose_a", "multi_pose_b"].some(
       (name) => node.inputs?.find((input) => input.name === name)?.link != null
     );
-    const enabled =
-      connected && !ui.disposed && !ui.loading && !ui.importing && !ui.poseJob && !ui.samImportJob;
+    const enabled = connected && !ui.disposed && !ui.loading && !ui.importing && !ui.samImportJob;
     if (ui.loadButton) {
       ui.loadButton.disabled = !enabled;
       ui.loadButton.style.opacity = enabled ? "1" : ".45";
@@ -645,8 +641,8 @@ app.registerExtension({
           root.replaceChildren();
           root.style.cssText = "padding:12px;color:#f2a0a0;font:12px sans-serif;line-height:1.5";
           root.textContent =
-            "Nie można załadować edytora 3D. Wymagana jest paczka comfyui_toyxyz_test_nodes " +
-            "wraz z jej assetami w web/vendor/pose3d. " +
+            "Nie można załadować edytora 3D. Sprawdź, czy pliki paczki Min-Core w web/pose3d " +
+            "są kompletne i odśwież stronę (Ctrl+F5). " +
             (error?.message ? `Szczegóły: ${error.message}` : "");
         }
       };
