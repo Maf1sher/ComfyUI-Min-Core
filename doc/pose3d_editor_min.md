@@ -56,13 +56,20 @@ runtime, and no other custom node pack is required for the editor. See
   - left-drag: orbit camera,
   - right-drag: pan camera,
   - wheel: zoom.
-- The **editor window** is a non-modal floating window. Drag it by its title bar
-  and resize it from its bottom-right corner. Press `Esc` or the `×` button to
-  close it. Closing the window keeps the scene, selection and undo/redo history;
-  reopening it restores the same state. Only one editor window is open per node.
+- The **editor window** is a full-screen modal dialog that fills the available
+  browser area. It cannot be moved or resized, and a backdrop blocks
+  interaction with the workflow behind it until the editor is closed. Press
+  `Esc` or the `×` button to close it. Closing the window keeps the scene,
+  selection and undo/redo history; reopening it restores the same state. Only
+  one editor window is open per node.
+- The editor viewport fills the editor workspace and adapts to the window area
+  rather than the node output proportions. The **width** / **height** widgets
+  control only the framing of the node preview and the rendered outputs.
 - The node preview and the editor window share the same scene and output camera.
   Camera changes in either view update the other view immediately; the preview
-  in the node is the final camera framing used by all rendered outputs.
+  in the node is the final camera framing used by all rendered outputs. The
+  editor shows the same camera view with the extra area visible at its aspect
+  ratio instead of letterboxing the output frame.
 - **FOV**, **Save camera view** and **Load camera view** are in the editor window
   toolbar. **Reset view** resets the camera to the default framing.
 - Keyboard shortcuts `W` (move), `E` (rotate) and `R` (scale) work in the editor
@@ -79,7 +86,9 @@ finished loading.
 
 ## Inputs
 
-- **width** / **height** - output resolution (64-4096).
+- **width** / **height** - output resolution (64-4096) and aspect ratio of the
+  node preview and rendered outputs. They do not change the editor viewport
+  layout.
 - **multi_pose_a** / **multi_pose_b** (optional, lazy) - SAM 3D Body
   `SAM3D_MULTI_OUTPUT` values. They are only used by the **Load poses from
   inputs** action in the editor window, not by normal editor execution.
