@@ -6,7 +6,7 @@ import { PoseRenderPasses } from '../util/pose_render_passes.js';
 import { PoseBodyOutlines } from '../util/pose_body_outline.js';
 import { PoseShapeState, validMHRShape, loadMHRShapeBasis } from './shape_state.js';
 import { notifyPoseRegions } from '../util/pose_region_bridge.js';
-import { buildBonePairs, buildChainPairs, pairedBoneIndex, mirrorChainFor, mirrorBoneRotation, mirrorHandlePair } from './pose_symmetry.js';
+import { buildBonePairs, buildChainPairs, pairedBoneIndex, mirrorChainFor, mirrorBoneRotation, restMirrorForBone, mirrorHandlePair } from './pose_symmetry.js';
 import { pickPoseAt } from './pose_picking.js';
 
 const names = ["pelvis", "left_hip", "right_hip", "spine1", "left_knee", "right_knee", "spine2", "left_ankle", "right_ankle", "spine3", "left_foot", "right_foot", "neck", "left_collar", "right_collar", "head", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist"];
@@ -24,7 +24,7 @@ export const validBodyColor = color => typeof color === 'string' && /^#[0-9a-f]{
 const validScale = value => finiteVector(value, 3) && value.every(s => s > 1e-6 && s <= 1000);
 export const validCameraView = view => finiteVector(view?.position, 3) && finiteVector(view?.target, 3) && validFov(view?.fov) && view.position.some((value, index) => value !== view.target[index]);
 export const copyCameraView = view => ({ position: view.position.slice(), target: view.target.slice(), fov: view.fov });
-const BODY_FIELDS = ['gender', 'source', 'bodyMesh', 'rootControl', 'bodyRoot', 'bones', 'pelvisBone', 'proceduralRotations', 'proceduralInputs', 'material', 'proxyParts', 'rootMarker', 'markers', 'handles', 'poleLinks', 'chains', 'openPose', 'shape', 'bonePairs', 'chainPairs', 'controlMarkers'];
+const BODY_FIELDS = ['gender', 'source', 'bodyMesh', 'rootControl', 'bodyRoot', 'bones', 'pelvisBone', 'proceduralRotations', 'proceduralInputs', 'material', 'proxyParts', 'rootMarker', 'markers', 'handles', 'poleLinks', 'chains', 'openPose', 'shape', 'bonePairs', 'chainPairs', 'chainMirrorFrames', 'controlMarkers'];
 const CONTROL_SELECTED_COLOR = new T.Color(0xffd166);
 const CONTROL_HOVER_COLOR = new T.Color(0x8be9fd);
 const CONTROL_PARTNER_COLOR = new T.Color(0xff9f43);
@@ -441,6 +441,25 @@ export class Pose3DCore {
             restResolved.add(bone);
         };
         this.bones.forEach(resolveRest);
+        const restPositionsResolved = new Set();
+        const resolveRestPosition = bone => {
+            if (restPositionsResolved.has(bone)) return;
+            const parent = bone.parent?.isBone ? bone.parent : null;
+            let parentPosition, parentRotation;
+            if (parent) {
+                resolveRestPosition(parent);
+                parentPosition = parent.userData.restRootPosition;
+                parentRotation = parent.userData.restWorldQuaternion;
+            } else {
+                parentPosition = this.bodyRoot.position;
+                parentRotation = new T.Quaternion();
+            }
+            const offset = bone.position.clone().applyQuaternion(parentRotation);
+            bone.userData.restRootPosition = parentPosition.clone().add(offset);
+            bone.userData.restMirrorLocalFrame = restMirrorForBone(bone);
+            restPositionsResolved.add(bone);
+        };
+        this.bones.forEach(resolveRestPosition);
         this.bones.forEach((bone, i) => {
             if (controls && !controls.has(i)) return;
             const pelvis = bone === this.pelvisBone, color = pelvis ? 0x57e0af : 0xffffff;
@@ -501,6 +520,21 @@ export class Pose3DCore {
             this.syncFKChain(chain, true);
         }
         this.chainPairs = buildChainPairs(this.chains, ns);
+        this.chainMirrorFrames = new Map();
+        for (const [chain, partner] of this.chainPairs) {
+            const ancestors = new Set();
+            for (let bone = this.bones[chain.ids[0]]; bone; bone = bone.parent) {
+                if (bone.isBone) ancestors.add(bone);
+            }
+            let frame = this.rootControl;
+            for (let bone = this.bones[partner.ids[0]]; bone; bone = bone.parent) {
+                if (bone.isBone && ancestors.has(bone)) {
+                    frame = bone;
+                    break;
+                }
+            }
+            this.chainMirrorFrames.set(chain, frame);
+        }
         this.openPose = new PoseOpenPose(this.bones, this.bodyMesh, this.source, data.openpose);
         this.updateMarkers();
     }
@@ -799,7 +833,9 @@ export class Pose3DCore {
                     // Moving a target carries its pole first; mirror the final
                     // positions so both arms/legs keep the same bend plane.
                     this.followPole(chain);
-                    mirrorHandlePair(chain, partner);
+                    this.rootControl.updateMatrixWorld(true);
+                    const frame = body.chainMirrorFrames?.get(chain) ?? this.rootControl;
+                    mirrorHandlePair(chain, partner, this.rootControl, frame);
                 }
             }
         } else if (object.isBone && !object.userData.rootController) {

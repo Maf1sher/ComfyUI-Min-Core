@@ -193,7 +193,7 @@ export class Pose3DEditorWindow {
             const body = this.core.selectedBody;
             if (body) this.core.setBodyMirror(body, !body.mirrorX);
         });
-        this.mirrorButton.title = 'Mirror paired edits (arms, legs, hands, fingers and IK handles) across the active body\'s local X = 0 plane (M).';
+        this.mirrorButton.title = 'Mirror paired edits (arms, legs, hands, fingers and IK handles) across the active body\'s torso/pelvis sagittal plane (M).';
         this.mirrorButton.setAttribute('aria-pressed', 'false');
 
         this.actionsContainer = document.createElement('div');

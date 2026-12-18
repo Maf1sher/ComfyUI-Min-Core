@@ -107,8 +107,12 @@ runtime, and no other custom node pack is required for the editor. See
   it in the view-facing plane through the control. Axis arrows remain available
   for constrained moves. Drag target moves its pole with it as before.
 - **Mirror X:** the toolbar button (or `M`) toggles mirror-linked editing for
-  the active body. The mirror plane is `X = 0` in that body's root-controller
-  space, so it follows the body's placement and rotation. Edits to paired
+  the active body. Arm edits are mirrored across the torso/chest sagittal
+  plane (the common parent of the left/right arm chains) and leg edits across
+  the pelvis sagittal plane, so twisting or bending the torso moves the arm
+  mirror plane with it instead of keeping it fixed to the whole-body root.
+  The whole-body root still carries both planes when the character itself is
+  moved or rotated. Edits to paired
   limbs, hands/fingers, IK targets and IK poles are reflected onto the opposite
   side; the side first touched drives the other one. Rotations are mirrored
   relative to the rest pose and hierarchy, and IK remains enabled/disabled

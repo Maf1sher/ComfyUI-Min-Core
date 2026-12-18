@@ -1,9 +1,16 @@
 // Left/right pose pairing and mirror math shared by the editor and tests.
-// The mirror plane is X = 0 in the body's root-controller space.
+// Reflections use the anatomical sagittal plane of the torso/chest for arms
+// and of the pelvis for legs, so the plane follows those frames instead of
+// staying fixed to the whole-body root controller.
 import * as T from '../vendor/three/three.module.min.js';
 
 const IDENTITY = new T.Quaternion();
 const REFLECT_X = new T.Matrix4().makeScale(-1, 1, 1);
+
+function restMirrorLocal(position, quaternion) {
+    const frame = new T.Matrix4().compose(position ?? new T.Vector3(), quaternion ?? IDENTITY, new T.Vector3(1, 1, 1));
+    return frame.clone().invert().multiply(REFLECT_X).multiply(frame);
+}
 
 export function pairedBoneName(name) {
     if (typeof name !== 'string') return null;
@@ -46,9 +53,26 @@ export function mirrorChainFor(body, chain) {
     return body?.chainPairs?.get(chain) ?? null;
 }
 
-export function mirrorHandlePair(sourceChain, targetChain) {
-    targetChain.target.position.set(-sourceChain.target.position.x, sourceChain.target.position.y, sourceChain.target.position.z);
-    targetChain.pole.position.set(-sourceChain.pole.position.x, sourceChain.pole.position.y, sourceChain.pole.position.z);
+export function restMirrorForBone(bone) {
+    return restMirrorLocal(bone.userData.restRootPosition, bone.userData.restWorldQuaternion);
+}
+
+// Reflect a point stored in root-controller space through the anatomical
+// sagittal plane attached to frameBone (the torso/chest for arms, pelvis for
+// legs). The plane follows the frame's current pose rather than the root's.
+export function mirrorPointAcrossFrame(point, frameBone, rootControl) {
+    if (!frameBone || frameBone === rootControl) return point.clone().set(-point.x, point.y, point.z);
+    const matrix = frameBone.userData.restMirrorLocalFrame;
+    if (!matrix) return point.clone().set(-point.x, point.y, point.z);
+    const frameLocal = frameBone.matrixWorld.clone().invert().multiply(rootControl.matrixWorld);
+    return point.clone().applyMatrix4(frameLocal).applyMatrix4(matrix).applyMatrix4(frameLocal.clone().invert());
+}
+
+export function mirrorHandlePair(sourceChain, targetChain, rootControl, frameBone = rootControl) {
+    const target = mirrorPointAcrossFrame(sourceChain.target.position, frameBone, rootControl);
+    const pole = mirrorPointAcrossFrame(sourceChain.pole.position, frameBone, rootControl);
+    targetChain.target.position.copy(target);
+    targetChain.pole.position.copy(pole);
     targetChain.lastTarget.copy(targetChain.target.position);
     targetChain.poleDistance = sourceChain.poleDistance;
 }
