@@ -174,8 +174,8 @@ export class Pose3DEditorWindow {
             return button;
         };
         this.resetPoseButton = addButton('Reset pose', () => this.resetPose());
-        this.undoButton = this.iconButton('undo', 'Undo', () => this.core.undo(), this.toolbar);
-        this.redoButton = this.iconButton('redo', 'Redo', () => this.core.redo(), this.toolbar);
+        this.undoButton = this.iconButton('undo', 'Undo (Ctrl+Z)', () => this.core.undo(), this.toolbar);
+        this.redoButton = this.iconButton('redo', 'Redo (Ctrl+Shift+Z / Ctrl+Y)', () => this.core.redo(), this.toolbar);
         this.floorButton = addButton('Floor: On', () => {
             this.core.setFloorVisible(!this.core.grid.visible);
             this.core.commit();
@@ -919,6 +919,24 @@ export class Pose3DEditorWindow {
             }
             this.close();
             return;
+        }
+        // Own Undo/Redo inside the editor so Ctrl+Z cannot fall through to
+        // ComfyUI's workflow undo. Text/number fields keep their native edit
+        // undo, and an in-progress drag must be finished or cancelled first.
+        const target = event.target instanceof Element ? event.target : null;
+        const nativeTextEdit = target?.closest('textarea, select, [contenteditable="true"], [contenteditable=""], input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="button"]):not([type="submit"])');
+        if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && !event.altKey && !nativeTextEdit) {
+            const key = event.key.toLowerCase();
+            const undo = key === 'z' && !event.shiftKey;
+            const redo = (key === 'z' && event.shiftKey) || key === 'y';
+            if ((undo || redo) && !event.isComposing && event.keyCode !== 229) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (this.dragTransaction) return;
+                if (redo) this.core.redo();
+                else this.core.undo();
+                return;
+            }
         }
         if (event.target === this.canvas && ownsWindowKey(event, this.root) && plainEditorKey(event)) {
             const key = event.key.toLowerCase();

@@ -104,7 +104,11 @@ runtime, and no other custom node pack is required for the editor. See
   rotate and scale; the root supports all three. `F` frames the selection in
   the editor view without moving the output camera. Hold `Shift` while dragging
   to snap (2 cm, 5 degrees or 0.05 scale for the gizmo; 2 cm for direct IK
-  handle moves).
+  handle moves). `Ctrl+Z` (or `Cmd+Z`) undoes and `Ctrl+Shift+Z` /
+  `Ctrl+Y` redoes the pose edit history while focus is in the editor; these
+  shortcuts are handled by the editor and do not trigger ComfyUI workflow
+  undo. Text and number fields keep their native text undo, and an active drag
+  must be released or cancelled first.
 - **Direct IK editing:** press and drag a green target or purple pole to move
   it in the view-facing plane through the control. Axis arrows remain available
   for constrained moves. Drag target moves its pole with it as before.
