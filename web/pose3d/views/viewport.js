@@ -1,17 +1,30 @@
-// Shared Three.js viewport: renderer sizing, orbit camera, on-demand rendering.
+// Three.js viewport: renderer sizing, orbit camera, on-demand rendering.
+// The preview viewport drives the node's output camera; the editor viewport
+// owns a transient local camera for pose-inspection navigation only.
 import * as T from '../vendor/three/three.module.min.js';
 import { OrbitControls } from '../vendor/three/OrbitControls.js';
 
 export class Pose3DViewport {
-    constructor({ host, core, mode = 'preview', preserveDrawingBuffer = false }) {
+    constructor({ host, core, mode = 'preview', preserveDrawingBuffer = false, onViewChange = null }) {
         this.host = host;
         this.core = core;
         this.mode = mode;
+        this.onViewChange = onViewChange;
         this.viewAspect = 1;
         this.disposed = false;
         this.dirty = false;
         this._frame = 0;
         this.unsubscribes = [];
+
+        if (mode === 'editor') {
+            const source = core.camera;
+            this.camera = new T.PerspectiveCamera(source.fov, 1, source.near, source.far);
+            this.camera.position.copy(source.position);
+            this.cameraTarget = core.cameraTarget.clone();
+        } else {
+            this.camera = core.camera;
+            this.cameraTarget = core.cameraTarget;
+        }
 
         this.renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer, alpha: true });
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -24,20 +37,25 @@ export class Pose3DViewport {
         canvas.style.cssText = 'display:block;flex:0 0 auto;margin:auto';
         host.append(canvas);
 
-        this.orbit = new OrbitControls(core.camera, canvas);
-        this.orbit.target = core.cameraTarget;
+        this.orbit = new OrbitControls(this.camera, canvas);
+        this.orbit.target = this.cameraTarget;
         this.orbit.enableDamping = false;
         this.orbit.mouseButtons.LEFT = T.MOUSE.ROTATE;
         this.orbit.mouseButtons.MIDDLE = -1;
         this.orbit.update();
 
         this.onOrbitChange = () => {
+            if (this.mode === 'editor') {
+                this.invalidate();
+                this.onViewChange?.();
+                return;
+            }
             this.core.markCameraDirty();
             this.core.emit('camera');
             this.core.emit('render');
         };
         this.onOrbitEnd = () => {
-            this.core.flushCameraCommit();
+            if (this.mode !== 'editor') this.core.flushCameraCommit();
         };
         this.orbit.addEventListener('change', this.onOrbitChange);
         this.orbit.addEventListener('end', this.onOrbitEnd);
@@ -61,6 +79,7 @@ export class Pose3DViewport {
             // The editor workspace fills its host without matching the node
             // output aspect; width/height framing is only for the node preview.
             this.viewAspect = availableW / availableH;
+            this.setViewAspect(this.viewAspect);
             this.renderer.setSize(availableW, availableH, false);
             this.invalidate();
             return;
@@ -71,12 +90,36 @@ export class Pose3DViewport {
         this.viewAspect = width / height;
         const fit = Math.min(availableW / width, availableH / height);
         this.renderer.setSize(Math.max(1, Math.floor(width * fit)), Math.max(1, Math.floor(height * fit)));
+        this.setViewAspect(this.viewAspect);
         this.invalidate();
+    }
+
+    setViewAspect(aspect) {
+        if (this.disposed || !Number.isFinite(aspect) || aspect <= 0) return;
+        if (this.camera.aspect !== aspect) {
+            this.camera.aspect = aspect;
+            this.camera.updateProjectionMatrix();
+        }
     }
 
     applyViewAspect() {
         if (this.disposed) return;
-        this.core.setCameraAspect(this.viewAspect);
+        this.setViewAspect(this.viewAspect);
+    }
+
+    fitToPositions(positions) {
+        if (this.disposed || this.mode !== 'editor' || !Array.isArray(positions) || !positions.length) return;
+        const aspect = this.viewAspect > 0 ? this.viewAspect : (this.camera.aspect || 1);
+        const fovDeg = Number.isFinite(this.camera.fov) ? this.camera.fov : 36;
+        const fov = fovDeg * (Math.PI / 180);
+        const maxX = Math.max(0.8, ...positions.map(position => Math.abs(Number(position?.x) || 0)));
+        const maxZ = Math.max(0, ...positions.map(position => Math.abs(Number(position?.z) || 0)));
+        const distance = Math.max(4.6, maxX / Math.max(0.15, Math.tan(fov / 2) * aspect) + 1.0, maxZ + 2.0);
+        this.camera.position.set(0, 1.2, distance);
+        this.cameraTarget.set(0, 0.95, 0);
+        this.orbit.update();
+        this.onViewChange?.();
+        this.invalidate();
     }
 
     invalidate() {
@@ -93,7 +136,11 @@ export class Pose3DViewport {
 
     renderNow() {
         if (this.disposed) return;
-        this.core.renderScene(this.renderer, { includeHelpers: this.mode === 'editor', aspect: this.viewAspect });
+        this.core.renderScene(this.renderer, {
+            includeHelpers: this.mode === 'editor',
+            aspect: this.viewAspect,
+            camera: this.camera,
+        });
     }
 
     dispose() {
@@ -111,7 +158,7 @@ export class Pose3DViewport {
             }
         }
         try {
-            this.core.flushCameraCommit();
+            if (this.mode !== 'editor') this.core.flushCameraCommit();
         } catch {
             // ignore
         }

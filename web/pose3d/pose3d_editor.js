@@ -1,6 +1,6 @@
 // Facade combining the shared scene core, the node camera preview, and the
 // optional dedicated editor window. Exports keep the old module entry path.
-import { Pose3DCore, solveTwoBone } from './core/pose3d_core.js';
+import { Pose3DCore, solveTwoBone, DEFAULT_FOV, MIN_FOV, MAX_FOV, validFov, validCameraView } from './core/pose3d_core.js';
 import { Pose3DViewport } from './views/viewport.js';
 import { Pose3DEditorWindow } from './views/editor_window.js';
 
@@ -51,9 +51,11 @@ export class Pose3DEditor {
         this._unsubs.push(this.core.on('status', text => {
             if (!this.core.disposed) this.setPreviewStatus(text ?? '');
         }));
-        for (const event of ['loading', 'ui']) {
+        for (const event of ['loading', 'ui', 'settings', 'camera']) {
             this._unsubs.push(this.core.on(event, () => {
-                if (!this.core.disposed) this.updatePreviewUi();
+                if (this.core.disposed) return;
+                if (event === 'loading' || event === 'ui') this.updatePreviewUi();
+                this.syncCameraControls();
             }));
         }
         for (const name of ['pointerdown', 'wheel']) {
@@ -63,6 +65,7 @@ export class Pose3DEditor {
         this.core.load();
         this.ready?.catch?.(() => {});
         this.updatePreviewUi();
+        this.syncCameraControls();
     }
 
     get ready() {
@@ -110,6 +113,8 @@ export class Pose3DEditor {
         bar.append(open, status);
         root.append(bar);
 
+        this.buildCameraControls();
+
         const host = document.createElement('div');
         host.className = 'mcore-p3d-preview-host';
         this.previewHost = host;
@@ -117,8 +122,85 @@ export class Pose3DEditor {
 
         const hint = document.createElement('div');
         hint.className = 'mcore-p3d-preview-hint';
-        hint.textContent = 'Camera: left drag orbit · right drag pan · wheel zoom';
+        hint.textContent = 'Output camera: left drag orbit · right drag pan · wheel zoom';
         host.append(hint);
+    }
+
+    buildCameraControls() {
+        const cameraBar = this.cameraBar = document.createElement('div');
+        cameraBar.className = 'mcore-p3d-preview-camera';
+
+        const fovLabel = document.createElement('label');
+        fovLabel.className = 'mcore-p3d-preview-fov';
+        fovLabel.textContent = 'FOV';
+        fovLabel.title = 'Vertical output camera field of view in degrees (preview and all outputs)';
+        const slider = this.fovSlider = document.createElement('input');
+        slider.type = 'range';
+        slider.min = String(MIN_FOV);
+        slider.max = String(MAX_FOV);
+        slider.step = '1';
+        slider.value = String(DEFAULT_FOV);
+        slider.setAttribute('aria-label', 'Output camera FOV slider');
+        const input = this.fovInput = document.createElement('input');
+        input.type = 'number';
+        input.min = String(MIN_FOV);
+        input.max = String(MAX_FOV);
+        input.step = '1';
+        input.value = String(DEFAULT_FOV);
+        input.setAttribute('aria-label', 'Output camera FOV in degrees');
+        fovLabel.append(slider, input, document.createTextNode('°'));
+        cameraBar.append(fovLabel);
+
+        const addCameraButton = (label, title, action) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = label;
+            button.title = title;
+            button.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                action();
+            }, { signal: this.abort.signal });
+            cameraBar.append(button);
+            return button;
+        };
+        this.resetViewButton = addCameraButton('Reset view', 'Reset the output camera to the default framing', () => this.core.resetView());
+        this.saveCameraButton = addCameraButton('Save view', 'Save current output camera position, look-at target and FOV (overwrite saved view)', () => this.core.saveCameraView());
+        this.loadCameraButton = addCameraButton('Load view', 'Return the output camera to the saved position, look-at target and FOV', () => this.core.loadCameraView());
+
+        for (const control of [slider, input]) {
+            const signal = this.abort.signal;
+            control.addEventListener('input', () => {
+                if (control.value !== '' && validFov(Number(control.value))) this.core.setFov(Number(control.value));
+            }, { signal });
+            control.addEventListener('change', () => {
+                const value = Number(control.value);
+                if (control.value === '' || !validFov(value)) control.value = String(this.core.camera.fov);
+                else this.core.setFov(value);
+                this.syncCameraControls();
+            }, { signal });
+        }
+        for (const name of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'click', 'dblclick', 'contextmenu', 'input', 'change', 'keydown', 'keyup']) {
+            cameraBar.addEventListener(name, event => event.stopPropagation(), { signal: this.abort.signal });
+        }
+        this.root.append(cameraBar);
+    }
+
+    syncCameraControls() {
+        if (this.core.disposed) return;
+        const loading = this.core.loading || this.core.disposed;
+        const fov = String(this.core.camera.fov);
+        if (this.fovSlider) {
+            this.fovSlider.value = fov;
+            this.fovSlider.disabled = loading;
+        }
+        if (this.fovInput) {
+            if (document.activeElement !== this.fovInput) this.fovInput.value = fov;
+            this.fovInput.disabled = loading;
+        }
+        if (this.resetViewButton) this.resetViewButton.disabled = loading;
+        if (this.saveCameraButton) this.saveCameraButton.disabled = loading;
+        if (this.loadCameraButton) this.loadCameraButton.disabled = loading || !validCameraView(this.core.savedCamera);
     }
 
     setPreviewStatus(text) {

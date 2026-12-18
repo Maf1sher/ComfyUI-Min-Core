@@ -128,22 +128,6 @@
     border-left: 1px solid #4a4a4a;
 }
 
-.mcore-p3d-fov {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: 4px;
-    color: #ddd;
-}
-
-.mcore-p3d-fov input[type="range"] {
-    width: 90px;
-}
-
-.mcore-p3d-fov input[type="number"] {
-    width: 48px;
-}
-
 .mcore-p3d-status {
     flex: 0 0 auto;
     min-height: 20px;
@@ -248,6 +232,55 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: #b9c5d0;
+}
+
+.mcore-p3d-preview-camera {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    min-width: 0;
+    color: #ddd;
+}
+
+.mcore-p3d-preview-camera label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.mcore-p3d-preview-camera input[type="range"] {
+    width: 80px;
+}
+
+.mcore-p3d-preview-camera input[type="number"] {
+    width: 46px;
+    background: #202020;
+    color: #eee;
+    border: 1px solid #575757;
+    border-radius: 3px;
+    font: inherit;
+}
+
+.mcore-p3d-preview-camera button {
+    background: #333;
+    color: #ddd;
+    border: 1px solid #606060;
+    border-radius: 4px;
+    padding: 4px 7px;
+    cursor: pointer;
+    font: inherit;
+}
+
+.mcore-p3d-preview-camera button:hover:not(:disabled) {
+    background: #3f4a54;
+    border-color: #7b93a8;
+}
+
+.mcore-p3d-preview-camera button:disabled {
+    opacity: .45;
+    cursor: default;
 }
 
 .mcore-p3d-preview-host {

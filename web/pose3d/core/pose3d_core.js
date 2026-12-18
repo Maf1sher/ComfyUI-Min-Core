@@ -521,15 +521,18 @@ export class Pose3DCore {
         }
     }
 
-    pickObjectAt(clientX, clientY, canvas, aspect = null) {
-        if (this.loading || !canvas) return null;
-        this.setCameraAspect(Number.isFinite(aspect) && aspect > 0 ? aspect : this.outputAspect());
+    pickObjectAt(clientX, clientY, canvas, camera = this.camera, aspect = null) {
+        if (this.loading || !canvas || !camera) return null;
+        if (Number.isFinite(aspect) && aspect > 0 && camera.aspect !== aspect) {
+            camera.aspect = aspect;
+            camera.updateProjectionMatrix();
+        }
         this.updateAllMarkers();
         this.scene.updateMatrixWorld(true);
-        this.camera.updateMatrixWorld(true);
+        camera.updateMatrixWorld(true);
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
-        this.ray.setFromCamera({ x: 2 * (clientX - rect.left) / rect.width - 1, y: 1 - 2 * (clientY - rect.top) / rect.height }, this.camera);
+        this.ray.setFromCamera({ x: 2 * (clientX - rect.left) / rect.width - 1, y: 1 - 2 * (clientY - rect.top) / rect.height }, camera);
         const controls = this.selectedBody ? [...this.selectedBody.markers.children, ...this.selectedBody.handles.children, this.selectedBody.rootMarker] : [];
         const hits = this.ray.intersectObjects(controls, false).filter(hit => {
             for (let object = hit.object; object; object = object.parent) if (!object.visible) return false;
@@ -598,16 +601,16 @@ export class Pose3DCore {
         return true;
     }
 
-    setFov(value, finish = true) {
+    setFov(value) {
         if (!Number.isFinite(value)) return false;
-        if (finish) this.record();
-        this.camera.fov = T.MathUtils.clamp(value, MIN_FOV, MAX_FOV);
+        const fov = T.MathUtils.clamp(value, MIN_FOV, MAX_FOV);
+        if (this.camera.fov === fov) return false;
+        this.camera.fov = fov;
         this.camera.updateProjectionMatrix();
         this.emit('settings');
         this.emit('camera');
         this.emit('render');
         this.commit();
-        if (finish) this.record();
         return true;
     }
 
@@ -615,10 +618,8 @@ export class Pose3DCore {
         if (this.loading || this.disposed) return false;
         const view = { position: this.camera.position.toArray(), target: this.cameraTarget.toArray(), fov: this.camera.fov };
         if (!validCameraView(view)) return false;
-        this.record();
         this.savedCamera = copyCameraView(view);
         this.commit();
-        this.record();
         this.emit('settings');
         this.setStatus('Camera view saved.');
         return true;
@@ -626,7 +627,6 @@ export class Pose3DCore {
 
     loadCameraView() {
         if (this.loading || this.disposed || !validCameraView(this.savedCamera)) return false;
-        this.record();
         const view = this.savedCamera;
         this.camera.position.fromArray(view.position);
         this.cameraTarget.fromArray(view.target);
@@ -636,22 +636,20 @@ export class Pose3DCore {
         this.emit('camera');
         this.emit('render');
         this.commit();
-        this.record();
         this.setStatus('Saved camera view loaded.');
         return true;
     }
 
     resetView() {
         if (this.loading || this.disposed) return false;
-        this.record();
         this.camera.position.set(0, 1.2, 5.2);
         this.cameraTarget.set(0, .95, 0);
-        this.setFov(DEFAULT_FOV, false);
-        this.emit('camera');
+        this.camera.fov = DEFAULT_FOV;
+        this.camera.updateProjectionMatrix();
         this.emit('settings');
+        this.emit('camera');
         this.emit('render');
         this.commit();
-        this.record();
         return true;
     }
 
@@ -970,13 +968,15 @@ export class Pose3DCore {
         });
     }
 
-    restoreSceneSettings(data) {
-        this.savedCamera = validCameraView(data.saved_camera) ? copyCameraView(data.saved_camera) : null;
-        this.camera.fov = validFov(data.camera?.fov) ? data.camera.fov : DEFAULT_FOV;
-        this.camera.updateProjectionMatrix();
-        if (finiteVector(data.camera?.position, 3) && finiteVector(data.camera?.target, 3)) {
-            this.camera.position.fromArray(data.camera.position);
-            this.cameraTarget.fromArray(data.camera.target);
+    restoreSceneSettings(data, { preserveCamera = false } = {}) {
+        if (!preserveCamera) {
+            this.savedCamera = validCameraView(data.saved_camera) ? copyCameraView(data.saved_camera) : null;
+            this.camera.fov = validFov(data.camera?.fov) ? data.camera.fov : DEFAULT_FOV;
+            this.camera.updateProjectionMatrix();
+            if (finiteVector(data.camera?.position, 3) && finiteVector(data.camera?.target, 3)) {
+                this.camera.position.fromArray(data.camera.position);
+                this.cameraTarget.fromArray(data.camera.target);
+            }
         }
         if (finiteVector(data.lighting?.direction, 3) && data.lighting.direction.some(x => x !== 0)) {
             this.setLightDirection(v(...data.lighting.direction));
@@ -1004,7 +1004,9 @@ export class Pose3DCore {
             } else this.restoreBody(body, record);
         }
         this.bodies.sort((a, b) => records.findIndex(record => record.id === a.id) - records.findIndex(record => record.id === b.id));
-        this.restoreSceneSettings(data);
+        // Undo/redo restores poses and scene settings, but the output camera
+        // belongs to the node and must stay where the user placed it.
+        this.restoreSceneSettings(data, { preserveCamera: true });
         const selected = data.selected_body_id === null ? null : this.bodies.find(body => body.id === data.selected_body_id) ?? this.bodies[0];
         if (selected) {
             this.activateBody(selected);
@@ -1219,20 +1221,6 @@ export class Pose3DCore {
         }));
     }
 
-    fitCamera(positions) {
-        const width = Number(this.widget('width')?.value) || 768;
-        const height = Number(this.widget('height')?.value) || 1024;
-        const aspect = width > 0 && height > 0 ? width / height : 0.75;
-        const fov = (Number.isFinite(this.camera?.fov) ? this.camera.fov : DEFAULT_FOV) * (Math.PI / 180);
-        const maxX = Math.max(0.8, ...positions.map(position => Math.abs(position.x)));
-        const maxZ = Math.max(0, ...positions.map(position => Math.abs(position.z)));
-        const distance = Math.max(4.6, maxX / Math.max(0.15, Math.tan(fov / 2) * aspect) + 1.0, maxZ + 2.0);
-        this.camera.position.set(0, 1.2, distance);
-        this.cameraTarget.set(0, 0.95, 0);
-        this.emit('camera');
-        this.emit('render');
-    }
-
     async importPoses(people, { layout = 'side_by_side' } = {}) {
         if (this.disposed) throw Error('The 3D editor has been closed.');
         if (this.loading) throw Error('The editor is busy.');
@@ -1261,12 +1249,12 @@ export class Pose3DCore {
                 body.rootControl.updateMatrixWorld(true);
             });
             this.updateAllMarkers();
-            this.fitCamera(positions);
             if (bodies.length) {
                 this.activateBody(bodies[0].body);
                 this.selectObject(bodies[0].body.rootControl);
             }
             this.setLoading(false);
+            this.emit('imported', { positions });
             this.emit('structure');
             this.emit('settings');
             this.emit('size');
@@ -1290,12 +1278,19 @@ export class Pose3DCore {
         }
     }
 
-    renderScene(renderer, { includeHelpers = true, aspect = null } = {}) {
-        this.setCameraAspect(Number.isFinite(aspect) && aspect > 0 ? aspect : this.outputAspect());
+    renderScene(renderer, { includeHelpers = true, aspect = null, camera = this.camera } = {}) {
+        const targetCamera = camera ?? this.camera;
+        const targetAspect = Number.isFinite(aspect) && aspect > 0
+            ? aspect
+            : (targetCamera === this.camera ? this.outputAspect() : targetCamera.aspect);
+        if (Number.isFinite(targetAspect) && targetAspect > 0 && targetCamera.aspect !== targetAspect) {
+            targetCamera.aspect = targetAspect;
+            targetCamera.updateProjectionMatrix();
+        }
         const width = Number(this.widget('width')?.value) || 768;
         const height = Number(this.widget('height')?.value) || 1024;
         if (includeHelpers) {
-            this.bodyOutlines.render(renderer, this.scene, this.camera, this.bodies, width, height, this.outlineEnabled);
+            this.bodyOutlines.render(renderer, this.scene, targetCamera, this.bodies, width, height, this.outlineEnabled);
             return;
         }
         const hidden = [];
@@ -1312,7 +1307,7 @@ export class Pose3DCore {
         }
         for (const helper of this.editorHelpers) hide(helper);
         try {
-            this.bodyOutlines.render(renderer, this.scene, this.camera, this.bodies, width, height, this.outlineEnabled);
+            this.bodyOutlines.render(renderer, this.scene, targetCamera, this.bodies, width, height, this.outlineEnabled);
         } finally {
             for (const [object, visible] of hidden) object.visible = visible;
         }

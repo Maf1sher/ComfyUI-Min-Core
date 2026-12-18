@@ -1,11 +1,11 @@
-// Dedicated large editor modal. All editing UI lives here; the node only
-// renders a camera-orbit preview of the shared scene.
+// Dedicated large editor modal. All editing UI lives here; the node owns the
+// output camera and renders the shared scene from it. The editor viewport uses
+// its own transient navigation camera so orbiting here never moves that output camera.
 import * as T from '../vendor/three/three.module.min.js';
 import { TransformControls } from '../vendor/three/TransformControls.js';
 import { PoseLightControl } from '../util/pose_light_control.js';
 import { PoseModelTree, PoseShapePanel } from '../util/pose_shape_control.js';
 import { Pose3DViewport } from './viewport.js';
-import { DEFAULT_FOV, MIN_FOV, MAX_FOV, validFov, validCameraView } from '../core/pose3d_core.js';
 import { plainEditorKey, ownsWindowKey } from '../util/editor_keyboard.js';
 
 const TOOL_ICONS = {
@@ -14,12 +14,10 @@ const TOOL_ICONS = {
     scale: ['M15 3h6v6M21 3l-7 7', 'M9 21H3v-6M3 21l7-7'],
     undo: ['M3 7v6h6', 'M21 17a9 9 0 0 0-15.5-6.5L3 13'],
     redo: ['M21 7v6h-6', 'M3 17a9 9 0 0 1 15.5-6.5L21 13'],
-    cameraSave: ['M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2Z', 'M7 3v5h8V3', 'M7 21v-8h10v8'],
-    cameraLoad: ['M3 3v6h6', 'M3 9a9 9 0 1 1 0 6', 'M8 11h2l1-2h3l1 2h2v6H8Z', 'M11 14a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0'],
 };
 
 let windowZ = 2000;
-const DEFAULT_INFO = 'Click joint / IK target / pole · W: move · E: rotate · R: scale · Left drag: orbit · Middle drag: pan · Scroll: zoom';
+const DEFAULT_INFO = 'Click joint / IK target / pole · W: move · E: rotate · R: scale · View: left drag orbit · middle drag pan · scroll zoom (editor only)';
 
 export class Pose3DEditorWindow {
     constructor(facade) {
@@ -164,7 +162,6 @@ export class Pose3DEditorWindow {
             return button;
         };
         this.resetPoseButton = addButton('Reset pose', () => this.resetPose());
-        this.resetViewButton = addButton('Reset view', () => this.core.resetView());
         this.undoButton = this.iconButton('undo', 'Undo', () => this.core.undo(), this.toolbar);
         this.redoButton = this.iconButton('redo', 'Redo', () => this.core.redo(), this.toolbar);
         this.floorButton = addButton('Floor: On', () => {
@@ -180,44 +177,6 @@ export class Pose3DEditorWindow {
         });
         this.outlineButton.title = '4-pixel contrasting body outlines in the preview and images only (output pixels).';
         this.outlineButton.setAttribute('aria-pressed', 'false');
-        this.saveCameraButton = this.iconButton('cameraSave', 'Save camera view', () => this.core.saveCameraView(), this.toolbar);
-        this.saveCameraButton.title = 'Save current camera position, look-at target and FOV (overwrite saved view)';
-        this.loadCameraButton = this.iconButton('cameraLoad', 'Load camera view', () => this.core.loadCameraView(), this.toolbar);
-        this.loadCameraButton.title = 'Return to saved camera position, look-at target and FOV';
-
-        const fovLabel = document.createElement('label');
-        fovLabel.className = 'mcore-p3d-fov';
-        fovLabel.textContent = 'FOV';
-        fovLabel.title = 'Vertical camera field of view in degrees (preview and all outputs)';
-        this.fovSlider = document.createElement('input');
-        this.fovSlider.type = 'range';
-        this.fovSlider.min = String(MIN_FOV);
-        this.fovSlider.max = String(MAX_FOV);
-        this.fovSlider.step = '1';
-        this.fovSlider.value = String(DEFAULT_FOV);
-        this.fovSlider.setAttribute('aria-label', 'Camera FOV slider');
-        this.fovInput = document.createElement('input');
-        this.fovInput.type = 'number';
-        this.fovInput.min = String(MIN_FOV);
-        this.fovInput.max = String(MAX_FOV);
-        this.fovInput.step = '1';
-        this.fovInput.value = String(DEFAULT_FOV);
-        this.fovInput.setAttribute('aria-label', 'Camera FOV in degrees');
-        fovLabel.append(this.fovSlider, this.fovInput, document.createTextNode('°'));
-        this.toolbar.append(fovLabel);
-        for (const input of [this.fovSlider, this.fovInput]) {
-            const signal = this.abort.signal;
-            input.addEventListener('pointerdown', () => this.core.record(), { signal });
-            input.addEventListener('focus', () => this.core.record(), { signal });
-            input.addEventListener('input', () => {
-                if (input.value !== '' && validFov(Number(input.value))) this.core.setFov(Number(input.value), false);
-            }, { signal });
-            input.addEventListener('change', () => {
-                if (input.value === '') this.syncFovInputs();
-                else this.core.setFov(Number(input.value), false);
-                this.core.record();
-            }, { signal });
-        }
 
         this.actionsContainer = document.createElement('div');
         this.actionsContainer.className = 'mcore-p3d-actions';
@@ -282,12 +241,19 @@ export class Pose3DEditorWindow {
     }
 
     buildViewport() {
-        this.viewport = new Pose3DViewport({ host: this.viewHost, core: this.core, mode: 'editor', preserveDrawingBuffer: false });
+        this.viewport = new Pose3DViewport({
+            host: this.viewHost,
+            core: this.core,
+            mode: 'editor',
+            preserveDrawingBuffer: false,
+            onViewChange: () => this.lightControl?.draw(),
+        });
         this.orbit = this.viewport.orbit;
         const canvas = this.canvas = this.viewport.renderer.domElement;
+        const camera = this.viewport.camera;
         canvas.tabIndex = 0;
 
-        this.gizmo = new TransformControls(this.core.camera, canvas);
+        this.gizmo = new TransformControls(camera, canvas);
         this.gizmo.setSize(.7);
         this.gizmo.setSpace('local');
         this.gizmoHelper = this.gizmo.getHelper();
@@ -323,7 +289,7 @@ export class Pose3DEditorWindow {
 
         this.lightControl = new PoseLightControl(
             this.viewHost,
-            this.core.camera,
+            camera,
             () => this.core.keyLight.position.clone().sub(this.core.keyLight.target.position).normalize(),
             direction => {
                 this.core.setLightDirection(direction);
@@ -338,8 +304,8 @@ export class Pose3DEditorWindow {
     bindCanvasInteractions(canvas) {
         const core = this.core;
         const signal = this.abort.signal;
-        // TransformControls and OrbitControls raycast with the shared camera;
-        // make sure it uses the editor viewport aspect before they handle input.
+        // TransformControls and OrbitControls raycast with the local editor
+        // view camera; keep its aspect in sync with the editor viewport.
         for (const name of ['pointerdown', 'pointermove', 'pointerup', 'wheel']) {
             canvas.addEventListener(name, () => this.viewport.applyViewAspect(), { capture: true, signal });
         }
@@ -355,7 +321,7 @@ export class Pose3DEditorWindow {
         // handle must be selectable even under the previous control's picker.
         canvas.addEventListener('pointerdown', event => {
             if (event.button !== 0 || this.gizmo.dragging) return;
-            const object = core.pickObjectAt(event.clientX, event.clientY, canvas, this.viewport.viewAspect);
+            const object = core.pickObjectAt(event.clientX, event.clientY, canvas, this.viewport.camera, this.viewport.viewAspect);
             if (object?.userData.chain && object !== core.selected) {
                 suppressedGizmo = this.gizmo.enabled;
                 this.gizmo.enabled = false;
@@ -380,24 +346,24 @@ export class Pose3DEditorWindow {
             if (!middlePan || (event.buttons & 4) === 0) return;
             const dx = event.clientX - middlePan[0], dy = event.clientY - middlePan[1];
             middlePan = [event.clientX, event.clientY];
-            const distance = core.camera.position.distanceTo(core.cameraTarget);
-            const scale = 2 * distance * Math.tan(T.MathUtils.degToRad(core.camera.fov * .5)) / (canvas.clientHeight || 1);
-            const right = new T.Vector3().setFromMatrixColumn(core.camera.matrixWorld, 0);
-            const up = new T.Vector3().setFromMatrixColumn(core.camera.matrixWorld, 1);
+            const camera = this.viewport.camera, target = this.viewport.cameraTarget;
+            const distance = camera.position.distanceTo(target);
+            const scale = 2 * distance * Math.tan(T.MathUtils.degToRad(camera.fov * .5)) / (canvas.clientHeight || 1);
+            const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+            const up = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
             const delta = right.multiplyScalar(-dx * scale).add(up.multiplyScalar(dy * scale));
-            core.camera.position.add(delta);
-            core.cameraTarget.add(delta);
+            camera.position.add(delta);
+            target.add(delta);
             this.orbit.update();
-            core.markCameraDirty();
-            core.emit('camera');
-            core.emit('render');
+            camera.updateMatrixWorld(true);
+            this.viewport.invalidate();
+            this.lightControl?.draw();
             event.preventDefault();
             event.stopImmediatePropagation();
         }, { signal });
         canvas.addEventListener('pointerup', event => {
             if (event.button === 1) {
                 middlePan = null;
-                core.flushCameraCommit();
                 event.preventDefault();
                 event.stopImmediatePropagation();
             }
@@ -408,7 +374,7 @@ export class Pose3DEditorWindow {
             const pressed = start;
             start = null;
             if (!pressed || pressed[2] || Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) > 4 || this.gizmo.axis) return;
-            const object = core.pickObjectAt(event.clientX, event.clientY, canvas, this.viewport.viewAspect);
+            const object = core.pickObjectAt(event.clientX, event.clientY, canvas, this.viewport.camera, this.viewport.viewAspect);
             if (object) {
                 core.selectObject(object);
                 core.commit();
@@ -456,8 +422,9 @@ export class Pose3DEditorWindow {
             if (this.closed) return;
             this.syncHistoryControls();
         });
-        on('camera', () => {
+        on('imported', payload => {
             if (this.closed) return;
+            this.viewport?.fitToPositions(payload?.positions);
             this.lightControl?.draw();
         });
         on('render', () => {
@@ -485,7 +452,6 @@ export class Pose3DEditorWindow {
         if (this.closed) return;
         const loading = this.core.loading || this.core.disposed;
         this.resetPoseButton.disabled = loading;
-        this.resetViewButton.disabled = loading;
         this.modelTree?.setActions(loading, !!this.core.selectedBody);
         this.syncHistoryControls();
         this.syncSettingsControls();
@@ -499,12 +465,6 @@ export class Pose3DEditorWindow {
         this.redoButton.disabled = loading || !(this.core.future?.length > 0);
     }
 
-    syncFovInputs() {
-        const value = String(this.core.camera.fov);
-        this.fovSlider.value = value;
-        this.fovInput.value = value;
-    }
-
     syncSettingsControls() {
         const core = this.core;
         const floorVisible = core.grid.visible;
@@ -514,13 +474,8 @@ export class Pose3DEditorWindow {
         this.outlineButton.textContent = core.outlineEnabled ? 'Outline: On' : 'Outline: Off';
         this.outlineButton.setAttribute('aria-pressed', String(core.outlineEnabled));
         this.outlineButton.style.backgroundColor = core.outlineEnabled ? '#36536b' : '';
-        this.syncFovInputs();
         const loading = core.loading || core.disposed;
-        for (const button of [this.floorButton, this.outlineButton, this.saveCameraButton, this.loadCameraButton]) {
-            button.disabled = loading;
-        }
-        this.loadCameraButton.disabled = loading || !validCameraView(core.savedCamera);
-        for (const input of [this.fovSlider, this.fovInput]) input.disabled = loading;
+        for (const button of [this.floorButton, this.outlineButton]) button.disabled = loading;
     }
 
     rebuildTree() {
