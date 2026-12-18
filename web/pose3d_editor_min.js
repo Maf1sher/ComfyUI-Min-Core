@@ -5,7 +5,7 @@ const EXTENSION_NAME = "mincore.pose3d";
 const NODE_TYPE = "MinCore_Pose3DEditor";
 const SINK_TYPE = "MinCore_Pose3DMultiImport";
 const EDITOR_URL = new URL("./pose3d/pose3d_editor.js", import.meta.url).href;
-const EDITOR_MIN_VERSION = "1.1.0";
+const EDITOR_MIN_VERSION = "1.2.0";
 const MAX_PEOPLE = 8;
 const IMPORT_TIMEOUT_MS = 20 * 60 * 1000;
 const MASK_DEBOUNCE_MS = 400;
@@ -63,6 +63,9 @@ function ensureIO(node) {
   }
   for (const name of ["images", "openpose", "depth", "normal", "color_id"]) {
     if (!node.outputs?.some((output) => output.name === name)) node.addOutput(name, "IMAGE");
+  }
+  if (!node.outputs?.some((output) => output.name === "region painter")) {
+    node.addOutput("region painter", "TOYXYZ_REGION_PAINTER");
   }
   for (const name of ["multi_pose_a", "multi_pose_b"]) {
     if (!node.inputs?.some((input) => input.name === name)) node.addInput(name, "SAM3D_MULTI_OUTPUT");

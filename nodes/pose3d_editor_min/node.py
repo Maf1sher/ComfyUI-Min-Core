@@ -13,6 +13,8 @@ from PIL import Image
 
 from comfy_api.latest import io
 
+from .region_transport import REGION_PAINTER_TYPE, read_pose_regions
+
 # COCO-18 OpenPose palette and ControlNet's 17 drawn connections.  The same
 # factual layout is used by the original editor and by controlnet_aux.
 OPENPOSE_COLORS = [
@@ -217,6 +219,7 @@ class MinCore_Pose3DEditor(io.ComfyNode):
                 io.Image.Output(display_name="depth"),
                 io.Image.Output(display_name="normal"),
                 io.Image.Output(display_name="color_id"),
+                io.Custom(REGION_PAINTER_TYPE).Output(display_name="region painter"),
             ],
         )
 
@@ -274,4 +277,21 @@ class MinCore_Pose3DEditor(io.ComfyNode):
             raise ValueError("The 3D Pose Editor scene has no projected OpenPose data. Queue again.")
         openpose = draw_openpose(openpose_payload, width, height)
 
-        return io.NodeOutput(image, openpose, depth, normal, color_id)
+        transport = bundle.get("region_painter")
+        if transport is None:
+            regions = {
+                "version": 1,
+                "error": (
+                    "Refresh the 3D Pose Editor Min and queue again to capture "
+                    "body regions."
+                ),
+            }
+        else:
+            regions = read_pose_regions(transport)
+            if (regions["width"], regions["height"]) != (width, height):
+                raise ValueError(
+                    "Pose-region capture resolution changed. Refresh the 3D Pose "
+                    "Editor Min and queue again."
+                )
+
+        return io.NodeOutput(image, openpose, depth, normal, color_id, regions)

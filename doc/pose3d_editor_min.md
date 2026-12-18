@@ -24,6 +24,9 @@ runtime, and no other custom node pack is required for the editor. See
   `SAM3DBodyProcessMultiple` and `SAM3D_MULTI_OUTPUT`.
 - A browser with WebGL. The node renders and captures the scene preview in the
   ComfyUI browser tab; it cannot produce `render_data` in a headless API queue.
+- Optional: `comfyui_toyxyz_test_nodes` or another node pack with a compatible
+  `TOYXYZ_REGION_PAINTER` input if you want to use the **region painter**
+  output.
 - Opening the editor window creates a second WebGL context for that window. It
   is released when the window closes.
 
@@ -49,7 +52,7 @@ runtime, and no other custom node pack is required for the editor. See
    render capture and verify that the editor can produce images. The status
    line shows the capture size when it succeeds.
 8. Queue the workflow. The editor renders the current scene into the `images`,
-   `openpose`, `depth`, `normal` and `color_id` outputs.
+   `openpose`, `depth`, `normal`, `color_id` and `region painter` outputs.
 
 ### Node preview vs. editor window
 
@@ -126,9 +129,12 @@ finished loading.
 - **depth** - normalized depth pass.
 - **normal** - normal pass.
 - **color_id** - flat body-color pass.
-
-The region-painter transport output of the original Toyxyz editor is not
-exposed by this node.
+- **region painter** - `TOYXYZ_REGION_PAINTER` transport with a stable body-ID
+  map and per-body metadata (ID, label, color, name) for the current scene.
+  Connect it to a compatible region painter consumer such as **ComfyCouple
+  Region Painter** from `comfyui_toyxyz_test_nodes`. The transport follows the
+  node's width/height and scene changes; it is captured together with the image
+  passes during queue.
 
 ## Conversion notes
 
@@ -178,6 +184,12 @@ Limitations:
   verify (the status line should show a size). Then queue from the same tab. A
   headless/API queue cannot produce `render_data`. Capture no longer requires
   the editor window to stay open during queue.
+- **"Refresh the 3D Pose Editor Min and queue again to capture body regions"** -
+  the `render_data` capture is from an older frontend version that did not
+  include the region-painter transport. Hard-refresh the page (Ctrl+F5), open
+  the editor, click **Refresh capture**, and queue again. If **region painter**
+  is connected to a consumer from an older pack, make sure that consumer expects
+  `TOYXYZ_REGION_PAINTER`.
 - **The imported mesh differs from the SAM preview** - expected in bent poses
   because the editor asset does not implement MHR pose correctives.
 
