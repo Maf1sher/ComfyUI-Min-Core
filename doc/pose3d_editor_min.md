@@ -48,10 +48,7 @@ runtime, and no other custom node pack is required for the editor. See
 6. Edit the bodies in the window: select a joint/limb/IK target, use **W / E /
    R** or the transform tools, adjust shape sliders, move the root, change body
    color/root size, lighting, floor and outline visibility.
-7. Optional: use **Refresh capture** in the window toolbar to force a browser
-   render capture and verify that the editor can produce images. The status
-   line shows the capture size when it succeeds.
-8. Queue the workflow. The editor renders the current scene into the `images`,
+7. Queue the workflow. The editor renders the current scene into the `images`,
    `openpose`, `depth`, `normal`, `color_id` and `region painter` outputs.
 
 ### Node preview vs. editor window
@@ -180,16 +177,14 @@ Limitations:
   in the prompt. Restart ComfyUI fully after updating the node, then hard-refresh
   the ComfyUI page (Ctrl+F5) so the current Min-Core frontend extension loads.
   Make sure the node preview renders the scene and wait for the status line to
-  say the editor is ready; open the editor window and use **Refresh capture** to
-  verify (the status line should show a size). Then queue from the same tab. A
-  headless/API queue cannot produce `render_data`. Capture no longer requires
-  the editor window to stay open during queue.
+  say the editor is ready, then queue from the same tab. A headless/API queue
+  cannot produce `render_data`. Capture no longer requires the editor window
+  to stay open during queue.
 - **"Refresh the 3D Pose Editor Min and queue again to capture body regions"** -
   the `render_data` capture is from an older frontend version that did not
-  include the region-painter transport. Hard-refresh the page (Ctrl+F5), open
-  the editor, click **Refresh capture**, and queue again. If **region painter**
-  is connected to a consumer from an older pack, make sure that consumer expects
-  `TOYXYZ_REGION_PAINTER`.
+  include the region-painter transport. Hard-refresh the page (Ctrl+F5) and
+  queue again. If **region painter** is connected to a consumer from an older
+  pack, make sure that consumer expects `TOYXYZ_REGION_PAINTER`.
 - **The imported mesh differs from the SAM preview** - expected in bent poses
   because the editor asset does not implement MHR pose correctives.
 

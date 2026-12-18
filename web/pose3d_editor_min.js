@@ -294,23 +294,6 @@ function canImport(ui, node) {
   return connected && !ui.disposed && !ui.loading && !ui.importing && !ui.samImportJob;
 }
 
-function canCapture(ui) {
-  return !ui.disposed && !ui.loading && !ui.importing && !ui.samImportJob;
-}
-
-function refreshCapture(ui) {
-  if (!canCapture(ui)) return;
-  try {
-    ui.commit();
-    ui.capture();
-    const length = ui.widget("render_data")?.value?.length ?? 0;
-    ui.setStatus(`Capture ready (${Math.max(1, Math.round(length / 1024))} KB). Queue the workflow.`);
-  } catch (error) {
-    ui.setStatus(`Capture failed: ${error.message}`);
-  }
-  ui.notifyUiChanged();
-}
-
 async function loadFromInputs(ui, node) {
   if (ui.disposed || ui.importing || ui.loading) return;
 
@@ -376,13 +359,6 @@ function installEditorActions(ui, node) {
     isEnabled: () => canImport(ui, node),
     onClick: () => loadFromInputs(ui, node),
   });
-  ui.addToolbarAction({
-    id: "capture",
-    label: "Refresh capture",
-    title: "Manually refreshes the render and depth maps. Queuing does this automatically.",
-    isEnabled: () => canCapture(ui),
-    onClick: () => refreshCapture(ui),
-  });
   const executedHandler = (event) => {
     if (String(event?.detail?.node) === String(node.id)) {
       const renderWidget = ui.widget("render_data");
@@ -432,7 +408,7 @@ function hookWidgets(node, getUI) {
       ui.capture();
       if (!renderWidget.value) {
         throw new Error(
-          "Failed to capture the 3D Pose Editor. Refresh the page or click \"Refresh capture\" in the editor window and queue again."
+          "Failed to capture the 3D Pose Editor. Refresh the page and queue again."
         );
       }
       return renderWidget.value;
