@@ -45,10 +45,12 @@ runtime, and no other custom node pack is required for the editor. See
 5. In the window toolbar click **Load poses from inputs**. The node queues a small
    temporary prompt that contains only the two SAM branches and an internal
    converter. Existing results are reused when ComfyUI has them cached.
-6. Edit the bodies in the window. Click any joint or IK handle; clicking a body
-   surface selects its nearest bone/control, and the root circle selects the
-   whole-body controller. Hover shows the control name. Click the same spot
-   again quickly to cycle controls stacked under the cursor. Use **W / E / R**
+6. Edit the bodies in the window. Only the selected body's joints and IK
+   handles are shown. Click its joint or IK handle, or click a body surface to
+   select its nearest bone/control; the root circle selects the whole-body
+   controller. Click another body's surface or its entry in the model tree to
+   switch to it. Hover shows the control name. Click the same spot again
+   quickly to cycle controls stacked under the cursor. Use **W / E / R**
    or the transform buttons for the operations available on the selection,
    drag green IK targets or purple poles directly to move them, adjust shape
    sliders, move the root, change body color/root size, lighting, floor and
@@ -123,11 +125,14 @@ runtime, and no other custom node pack is required for the editor. See
   proportions rather than pose; body shape and root size remain shared. The
   setting is stored per body as optional `mirror_x` in `pose_data` and older
   scenes load with it off.
-- All controls of every body remain pickable; the selected body is drawn at
-  full opacity and the others are dimmed. Control markers keep a minimum screen
-  size and a larger pixel hit area, with hover/selection/opposite-partner
-  highlighting. Re-clicking the same pixel quickly cycles overlapping controls
-  (for example a wrist joint stacked under an IK target).
+- Only the selected body's joints, IK handles and root ring are shown and
+  pickable, so overlapping or closely placed bodies do not clutter the view.
+  Select another body in the model tree or click its body mesh to switch the
+  visible control set to it (a mesh click also selects the nearest bone).
+  Hover, selection and opposite-partner highlights use control markers with
+  minimum screen size and a larger pixel hit area. Re-clicking the same pixel
+  quickly cycles overlapping controls of the selected body (for example a
+  wrist joint stacked under an IK target).
 - Pressing `Esc` while dragging cancels that gesture and restores the pose from
   before the drag. Otherwise `Esc` closes the window as before. One drag is one
   undo step; the scene widget is serialised when the drag ends rather than on

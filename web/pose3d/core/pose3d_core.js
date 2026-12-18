@@ -540,11 +540,13 @@ export class Pose3DCore {
     }
 
     updateControllerVisibility() {
-        // Controls of every body stay available for one-click picking. The
-        // active body is emphasised through opacity/colour rather than hiding
-        // every other body's controls.
+        // Show pose controls only for the selected body. Nearby or overlapping
+        // bodies would otherwise stack several sets of markers and IK handles
+        // in the same area. Selecting another body (tree, mesh click or undo)
+        // switches the visible control set to that body.
         for (const body of this.bodies) {
-            for (const object of [body.markers, body.handles, body.poleLinks, body.rootMarker]) object.visible = true;
+            const visible = body === this.selectedBody;
+            for (const object of [body.markers, body.handles, body.poleLinks, body.rootMarker]) object.visible = visible;
         }
         this.refreshControlAppearance();
     }
