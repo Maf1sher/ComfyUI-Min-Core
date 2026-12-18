@@ -1,9 +1,11 @@
 # 3D Pose Editor Min
 
 A browser 3D editor for combining and editing two SAM 3D Body poses. The node
-shows a live preview of the rendered scene and lets you rotate the output
-camera directly in the graph. All pose, shape, lighting and output settings are
-edited in a dedicated window opened from the node.
+shows a live preview rendered from the output camera and lets you set that
+camera directly in the graph; the output camera defines the final framing for
+all rendered outputs and OpenPose projection. Pose, shape and lighting editing
+happens in a dedicated window opened from the node, which has its own transient
+navigation view independent of the output camera.
 
 Connect two `SAM3D_MULTI_OUTPUT` values, open the editor window, click
 **Load poses from inputs**, edit both bodies, and queue the workflow to render
@@ -51,11 +53,16 @@ runtime, and no other custom node pack is required for the editor. See
 
 ### Node preview vs. editor window
 
-- The node widget is a **live preview** of the scene. It has no editing controls
-  other than camera movement:
+- The node widget is a **live preview** rendered from the **output camera**.
+  Camera movement on the node changes the output camera:
   - left-drag: orbit camera,
   - right-drag: pan camera,
   - wheel: zoom.
+- The node preview bar also contains the output camera controls: **FOV**
+  (slider and number field), **Reset view**, **Save view** and **Load view**.
+  They operate only on the node's output camera. Changing the output camera
+  updates the node preview, all rendered outputs and the projected OpenPose
+  data; it does not create pose edit history entries.
 - The **editor window** is a large modal dialog with a small margin around it;
   the dimmed ComfyUI workflow remains visible in that margin but cannot be
   interacted with. It cannot be moved or resized. Click the dimmed margin,
@@ -65,18 +72,32 @@ runtime, and no other custom node pack is required for the editor. See
 - The editor viewport fills the editor workspace and adapts to the window area
   rather than the node output proportions. The **width** / **height** widgets
   control only the framing of the node preview and the rendered outputs.
-- The node preview and the editor window share the same scene and output camera.
-  Camera changes in either view update the other view immediately; the preview
-  in the node is the final camera framing used by all rendered outputs. The
-  editor shows the same camera view with the extra area visible at its aspect
-  ratio instead of letterboxing the output frame.
-- **FOV**, **Save camera view** and **Load camera view** are in the editor window
-  toolbar. **Reset view** resets the camera to the default framing.
+- The editor window is a **pose-editing workspace**. It has no camera setup
+  inputs (no FOV, save/load camera or reset camera controls). Its viewport uses
+  a transient local navigation camera initialized from the current output
+  camera view when the window opens:
+  - left-drag: orbit the editor view,
+  - middle-drag: pan the editor view,
+  - wheel: zoom the editor view.
+  Moving the editor view affects only the editor viewport; it does not change
+  the node's output camera, the node preview, `pose_data`, the projected
+  OpenPose data, history or the render capture. The local view is discarded
+  when the window closes, and reopening starts again from the current output
+  camera view.
+- The **width** / **height** widgets and the node's output camera define the
+  final framing used by all rendered outputs. The editor view is only for
+  inspecting and editing the pose from any angle.
+- **FOV**, **Save view** and **Load view** belong to the node's output camera.
+  **Reset view** resets the node's output camera to the default framing.
 - Keyboard shortcuts `W` (move), `E` (rotate) and `R` (scale) work in the editor
   window while the 3D viewport has focus. Typing in number fields does not
   trigger them.
 - Importing poses, adding bodies and `Reset pose` refresh the model tree and
-  shape panels in the open window and the live preview in the node.
+  shape panels in the open window and the live preview in the node. Loading
+  poses from inputs fits only the editor's local view to the imported bodies;
+  it leaves the node's output camera unchanged.
+- Undo/redo in the editor restores the edited poses and scene settings, but
+  keeps the node's current output camera and saved camera view unchanged.
 
 The imported scene is saved in the workflow through the hidden `pose_data`
 widget. The browser capture (`render_data`) is transient: it is cleared after
@@ -94,7 +115,8 @@ finished loading.
   inputs** action in the editor window, not by normal editor execution.
 - **layout** - `side_by_side` or `camera`. Imported characters always use the
   female MHR body preset; use the shape sliders in the editor to adjust them.
-- **pose_data** - hidden scene state.
+- **pose_data** - hidden scene state, including the node's output camera and
+  saved camera view.
 - **render_data** - hidden browser capture.
 
 ## Outputs
