@@ -25,6 +25,7 @@ const validScale = value => finiteVector(value, 3) && value.every(s => s > 1e-6 
 export const validCameraView = view => finiteVector(view?.position, 3) && finiteVector(view?.target, 3) && validFov(view?.fov) && view.position.some((value, index) => value !== view.target[index]);
 export const copyCameraView = view => ({ position: view.position.slice(), target: view.target.slice(), fov: view.fov });
 const BODY_FIELDS = ['gender', 'source', 'bodyMesh', 'rootControl', 'bodyRoot', 'bones', 'pelvisBone', 'proceduralRotations', 'proceduralInputs', 'material', 'proxyParts', 'rootMarker', 'markers', 'handles', 'poleLinks', 'chains', 'openPose', 'shape', 'bonePairs', 'chainPairs', 'chainMirrorFrames', 'controlMarkers'];
+const CONTROL_GROUPS = ['fingers', 'toes', 'jaw'];
 const CONTROL_SELECTED_COLOR = new T.Color(0xffd166);
 const CONTROL_HOVER_COLOR = new T.Color(0x8be9fd);
 const CONTROL_PARTNER_COLOR = new T.Color(0xff9f43);
@@ -111,6 +112,7 @@ export class Pose3DCore {
         this.activeBody = null;
         this.selected = null;
         this.hovered = null;
+        this.controlVisibility = { fingers: true, toes: true, jaw: true };
         this.ray = new T.Raycaster();
         this.editorHelpers = new Set();
         this.captureRenderer = null;
@@ -475,6 +477,9 @@ export class Pose3DCore {
             sphere.userData.baseRadius = radius;
             sphere.userData.pixelRadius = pelvis ? 6.5 : (finger ? 4.5 : 5.5);
             sphere.userData.hitRadiusPx = finger ? 11 : 14;
+            sphere.userData.controlGroup = finger ? 'fingers'
+                : /(^|_)(ball|toe|toes)(_|\d|$)/i.test(bone.name) ? 'toes'
+                    : /(^|_)jaw($|_)/i.test(bone.name) ? 'jaw' : 'body';
             this.markers.add(sphere);
             this.controlMarkers.set(i, sphere);
         });
@@ -546,9 +551,55 @@ export class Pose3DCore {
         // switches the visible control set to that body.
         for (const body of this.bodies) {
             const visible = body === this.selectedBody;
+            for (const marker of body.markers?.children ?? []) {
+                marker.visible = this.controlVisibility[marker.userData.controlGroup] !== false;
+            }
             for (const object of [body.markers, body.handles, body.poleLinks, body.rootMarker]) object.visible = visible;
         }
         this.refreshControlAppearance();
+    }
+
+    isControlHidden(object) {
+        if (!object?.isBone || object.userData.rootController) return false;
+        const body = object.userData.poseBody;
+        const marker = body?.controlMarkers?.get(object.userData.index);
+        return !!marker && !marker.visible;
+    }
+
+    applyControlVisibility(state) {
+        if (!state || typeof state !== 'object') return;
+        for (const group of CONTROL_GROUPS) {
+            if (typeof state[group] === 'boolean') this.controlVisibility[group] = state[group];
+        }
+        for (const body of this.bodies) {
+            for (const marker of body.markers?.children ?? []) {
+                marker.visible = this.controlVisibility[marker.userData.controlGroup] !== false;
+            }
+        }
+    }
+
+    setControlGroupVisible(group, visible) {
+        if (this.loading || this.disposed || !CONTROL_GROUPS.includes(group)) return false;
+        const next = visible === true;
+        if (this.controlVisibility[group] === next) return false;
+        this.controlVisibility[group] = next;
+        for (const body of this.bodies) {
+            for (const marker of body.markers?.children ?? []) {
+                if (marker.userData.controlGroup === group) marker.visible = next;
+            }
+        }
+        if (this.hovered && this.isControlHidden(this.hovered)) this.setHoverObject(null);
+        let cleared = false;
+        if (this.selected && this.isControlHidden(this.selected)) {
+            this.selected = null;
+            cleared = true;
+        }
+        this.refreshControlAppearance();
+        this.commit();
+        this.emit('settings');
+        if (cleared) this.emit('selection');
+        else this.emit('render');
+        return true;
     }
 
     activateBody(body) {
@@ -573,7 +624,7 @@ export class Pose3DCore {
     }
 
     selectObject(object) {
-        if (!object) return;
+        if (!object || this.isControlHidden(object)) return;
         if (object.userData.poseBody && object.userData.poseBody !== this.selectedBody) this.activateBody(object.userData.poseBody);
         const chain = object.userData.chain;
         let markersDirty = false;
@@ -1102,6 +1153,7 @@ export class Pose3DCore {
             camera: { position: this.camera.position.toArray(), target: this.cameraTarget.toArray(), fov: this.camera.fov },
             lighting: { direction: this.keyLight.position.clone().sub(this.keyLight.target.position).normalize().toArray() },
         };
+        if (editorState) common.control_visibility = { ...this.controlVisibility };
         if (validCameraView(this.savedCamera)) common.saved_camera = copyCameraView(this.savedCamera);
         // Preserve the original one-body format for existing workflows/callers.
         return bodies.length === 1
@@ -1127,6 +1179,9 @@ export class Pose3DCore {
     validPose(data) {
         if (data?.outline_enabled !== undefined && typeof data.outline_enabled !== 'boolean') return false;
         if (data?.camera?.fov !== undefined && !validFov(data.camera.fov)) return false;
+        if (data?.control_visibility !== undefined && (typeof data.control_visibility !== 'object' ||
+            data.control_visibility === null || Array.isArray(data.control_visibility) ||
+            !CONTROL_GROUPS.every(group => data.control_visibility[group] === undefined || typeof data.control_visibility[group] === 'boolean'))) return false;
         if (data?.version !== 1 || !finiteVector(data.camera?.position, 3) || !finiteVector(data.camera?.target, 3) ||
             (data.floor_visible !== undefined && typeof data.floor_visible !== 'boolean') ||
             (data.lighting !== undefined && (!finiteVector(data.lighting?.direction, 3) || !data.lighting.direction.some(x => x !== 0)))) return false;
@@ -1306,6 +1361,7 @@ export class Pose3DCore {
             if (this.disposed || loadId !== this.loadId) return;
             this.clearBodies();
             records.forEach((item, index) => this.createBody(prepared[index], item, item.id));
+            this.applyControlVisibility(saved.control_visibility);
             this.restoreSceneSettings(saved);
             const selected = saved.selected_body_id === null ? null : this.bodies.find(body => body.id === saved.selected_body_id) ?? this.bodies[0];
             if (selected) {

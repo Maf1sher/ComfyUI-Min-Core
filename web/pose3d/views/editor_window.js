@@ -189,6 +189,19 @@ export class Pose3DEditorWindow {
         });
         this.outlineButton.title = '4-pixel contrasting body outlines in the preview and images only (output pixels).';
         this.outlineButton.setAttribute('aria-pressed', 'false');
+        this.pointGroupButtons = new Map();
+        for (const [group, label, title] of [
+            ['fingers', 'Fingers', 'Show or hide finger joint points for the selected body (wrist and IK handles stay available).'],
+            ['toes', 'Toes', 'Show or hide foot-ball / toe points for the selected body (leg IK targets stay available).'],
+            ['jaw', 'Jaw', 'Show or hide the jaw point (mouth opening) for the selected body.'],
+        ]) {
+            const button = addButton(`${label}: On`, () => {
+                this.core.setControlGroupVisible(group, !this.core.controlVisibility[group]);
+            });
+            button.title = title;
+            button.setAttribute('aria-pressed', 'true');
+            this.pointGroupButtons.set(group, { button, label });
+        }
         this.mirrorButton = addButton('Mirror X: Off', () => {
             const body = this.core.selectedBody;
             if (body) this.core.setBodyMirror(body, !body.mirrorX);
@@ -766,6 +779,13 @@ export class Pose3DEditorWindow {
         this.outlineButton.textContent = core.outlineEnabled ? 'Outline: On' : 'Outline: Off';
         this.outlineButton.setAttribute('aria-pressed', String(core.outlineEnabled));
         this.outlineButton.style.backgroundColor = core.outlineEnabled ? '#36536b' : '';
+        for (const [group, { button, label }] of this.pointGroupButtons) {
+            const shown = core.controlVisibility[group] !== false;
+            button.textContent = `${label}: ${shown ? 'On' : 'Off'}`;
+            button.setAttribute('aria-pressed', String(shown));
+            button.style.backgroundColor = shown ? '#36536b' : '';
+            button.style.borderColor = shown ? '#83a9c9' : '#606060';
+        }
         const body = core.selectedBody;
         const mirror = !!body?.mirrorX;
         this.mirrorButton.textContent = mirror ? 'Mirror X: On' : 'Mirror X: Off';
@@ -774,6 +794,7 @@ export class Pose3DEditorWindow {
         this.mirrorButton.style.borderColor = mirror ? '#83a9c9' : '#606060';
         const loading = core.loading || core.disposed;
         for (const button of [this.floorButton, this.outlineButton]) button.disabled = loading;
+        for (const { button } of this.pointGroupButtons.values()) button.disabled = loading;
         this.mirrorButton.disabled = loading || !body;
     }
 

@@ -50,11 +50,12 @@ runtime, and no other custom node pack is required for the editor. See
    select its nearest bone/control; the root circle selects the whole-body
    controller. Click another body's surface or its entry in the model tree to
    switch to it. Hover shows the control name. Click the same spot again
-   quickly to cycle controls stacked under the cursor. Use **W / E / R**
-   or the transform buttons for the operations available on the selection,
-   drag green IK targets or purple poles directly to move them, adjust shape
-   sliders, move the root, change body color/root size, lighting, floor and
-   outline visibility.
+   quickly to cycle controls stacked under the cursor. The toolbar
+   **Fingers**, **Toes** and **Jaw** buttons show or hide those optional point
+   groups. Use **W / E / R** or the transform buttons for the operations
+   available on the selection, drag green IK targets or purple poles directly
+   to move them, adjust shape sliders, move the root, change body color/root
+   size, lighting, floor and outline visibility.
 7. Queue the workflow. The editor renders the current scene into the `images`,
    `openpose`, `depth`, `normal`, `color_id` and `region painter` outputs.
 
@@ -109,6 +110,16 @@ runtime, and no other custom node pack is required for the editor. See
   shortcuts are handled by the editor and do not trigger ComfyUI workflow
   undo. Text and number fields keep their native text undo, and an active drag
   must be released or cancelled first.
+- **Point groups:** the toolbar **Fingers**, **Toes** and **Jaw** buttons
+  toggle optional control points for the selected body. **Fingers** hides
+  finger joint markers while leaving the wrist and arm IK handles available;
+  **Toes** hides the foot-ball / toe markers while leaving leg IK targets
+  available; **Jaw** hides the mouth-opening control. The setting is editor
+  visibility only (it does not alter the pose, OpenPose or rendered passes).
+  If the currently selected control is hidden it is deselected. The three
+  switches are saved with the scene as optional `control_visibility` in
+  `pose_data`; toggling them is not an undo/redo entry. Older scenes load
+  with all groups shown.
 - **Direct IK editing:** press and drag a green target or purple pole to move
   it in the view-facing plane through the control. Axis arrows remain available
   for constrained moves. Drag target moves its pole with it as before.
