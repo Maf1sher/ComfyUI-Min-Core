@@ -159,7 +159,8 @@ class MinCore_Pose3DEditor(io.ComfyNode):
             category="Min-Core",
             description=(
                 "Edits two SAM 3D Body poses in one browser 3D scene. "
-                "Use 'Load poses from inputs' to import the connected SAM outputs."
+                "Use 'Load poses from inputs' to import the connected SAM outputs. "
+                "Contact mode pins hands/feet to another body's surface."
             ),
             inputs=[
                 io.Int.Input(

@@ -5,7 +5,9 @@ shows a live preview rendered from the output camera and lets you set that
 camera directly in the graph; the output camera defines the final framing for
 all rendered outputs and OpenPose projection. Pose, shape and lighting editing
 happens in a dedicated window opened from the node, which has its own transient
-navigation view independent of the output camera.
+navigation view independent of the output camera. A contact mode can pin hands
+or feet to the surface of another body and keep those contacts while either
+body is edited.
 
 Connect two `SAM3D_MULTI_OUTPUT` values, open the editor window, click
 **Load poses from inputs**, edit both bodies, and queue the workflow to render
@@ -55,9 +57,55 @@ runtime, and no other custom node pack is required for the editor. See
    groups. Use **W / E / R** or the transform buttons for the operations
    available on the selection, drag green IK targets or purple poles directly
    to move them, adjust shape sliders, move the root, change body color/root
-   size, lighting, floor and outline visibility.
+   size, lighting, floor and outline visibility. Use **Contact mode** to create
+   contacts between limbs and another body's surface.
 7. Queue the workflow. The editor renders the current scene into the `images`,
    `openpose`, `depth`, `normal`, `color_id` and `region painter` outputs.
+
+### Contact mode
+
+Contact mode is an editing workflow for interactions such as a hand resting on
+another body's shoulder, waist or back:
+
+- Click **Contact mode: On** in the editor toolbar (or press `C` while the
+  viewport is focused) to expose the root rings and IK target handles of the
+  other bodies, together with contact markers. The selected body keeps its
+  normal controls. Contact markers and the edit helpers are editor-only and do
+  not appear in the node preview or in any rendered output.
+- Drag a hand or foot IK target handle (the green sphere) of the active body
+  and release it over another body's mesh. The hand/foot is attached to the
+  hit point on that body's skinned surface; the contact is created together
+  with the drag as one undo step.
+- While a contact is active, moving, rotating or scaling either body (or
+  editing its bones/shape) re-solves the attached limb's IK so its palm or
+  sole stays on the same surface point. Contacts remain active even when
+  **Contact mode** is turned off; the toggle only controls the marker display
+  and the extra interaction handles.
+- Dragging the attached limb's IK target handle slides the contact over the
+  other body's surface (raycast under the pointer). Hold `Alt` while starting
+  that drag to detach the contact and move the limb freely. A selected contact
+  can also be removed with the **Remove contact** toolbar button or
+  `Delete` / `Backspace`.
+- Clicking a contact marker selects the contact; it can be hovered for a
+  tooltip and its marker colour shows the state: green for an active contact,
+  yellow when selected, cyan on hover and red when the target is out of the
+  limb's reach. Out-of-reach contacts are kept but the IK stops at maximum
+  extension; move the bodies closer to restore contact.
+- At most one active contact is kept per IK chain (creating another on the same
+  chain replaces the previous one). Deleting a body removes every contact that
+  references it. `Ctrl+Z` / `Ctrl+Y` restore contacts together with the pose;
+  `Esc` cancels a contact creation, slide or attachment drag.
+
+The contact points for hands are derived from the wrist and knuckle bones, and
+for feet from the foot/ball bones, so the palm or sole lands on the surface
+rather than the raw IK target. Contacts are stored as optional `contacts` in
+the hidden `pose_data` widget; older scenes without the field load with no
+contacts. The `contact_mode` editor toggle is stored alongside
+`control_visibility`. Contact mode currently supports skinned mesh surfaces
+(MHR bodies) and one-way limb-to-surface anchors; it is not a physics or
+collision solver, does not add joint limits, and does not automatically
+resolve interpenetration between torsos/limbs. Hand orientation relative to
+the surface normal is still adjusted manually with the wrist/finger controls.
 
 ### Node preview vs. editor window
 
@@ -177,8 +225,8 @@ finished loading.
   inputs** action in the editor window, not by normal editor execution.
 - **layout** - `side_by_side` or `camera`. Imported characters always use the
   female MHR body preset; use the shape sliders in the editor to adjust them.
-- **pose_data** - hidden scene state, including the node's output camera and
-  saved camera view.
+- **pose_data** - hidden scene state, including the node's output camera, saved
+  camera view, optional `contacts` and the editor's `contact_mode` toggle.
 - **render_data** - hidden browser capture.
 
 ## Outputs

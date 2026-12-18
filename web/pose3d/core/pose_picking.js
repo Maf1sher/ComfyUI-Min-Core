@@ -23,11 +23,14 @@ export function targetInfo(core, object) {
     const chain = object.userData?.chain;
     if (chain) {
         const pole = object.userData.kind === 'pole';
+        const body = object.userData.poseBody ?? core.selectedBody;
+        const anchored = !pole && !!core.contactForChain?.(body, chain);
         return {
             kind: pole ? 'ik-pole' : 'ik-target',
             label: `${chain.name} ${pole ? 'pole' : 'IK target'}`,
             allowed: ['translate'],
             reasons: {},
+            anchored,
         };
     }
     if (object.userData?.rootController) {
@@ -174,4 +177,55 @@ export function pickPoseAt(core, clientX, clientY, canvas, camera) {
     const controls = pickControlsAt(core, clientX, clientY, canvas, camera);
     if (controls.length) return controls[0].object;
     return pickBodyBoneAt(core, clientX, clientY, canvas, camera);
+}
+
+export function pickContactAt(core, clientX, clientY, canvas, camera) {
+    if (!canvas || !camera || core.loading || !core.contactMode) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    camera.updateMatrixWorld(true);
+    let best = null;
+    for (const marker of core.contactMarkers?.children ?? []) {
+        if (!marker?.visible || !marker.userData?.contact) continue;
+        marker.getWorldPosition(_world);
+        const center = projectedCenter(_world, camera, rect);
+        if (!Number.isFinite(center.x) || center.z < -1 || center.z > 1) continue;
+        const score = Math.hypot(clientX - center.x, clientY - center.y) / (marker.userData.hitRadiusPx ?? 14);
+        if (score > 1) continue;
+        const depth = camera.position.distanceTo(_world);
+        if (!best || score < best.score || (score === best.score && depth < best.depth)) {
+            best = { contact: marker.userData.contact, score, depth };
+        }
+    }
+    return best;
+}
+
+export function pickSurfaceHitAt(core, clientX, clientY, canvas, camera, { include = null, exclude = null } = {}) {
+    if (!canvas || !camera || core.loading) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const includeSet = include ? new Set(include) : null;
+    const excludeSet = exclude ? new Set(exclude) : null;
+    const pointer = {
+        x: 2 * (clientX - rect.left) / rect.width - 1,
+        y: 1 - 2 * (clientY - rect.top) / rect.height,
+    };
+    camera.updateMatrixWorld(true);
+    core.scene.updateMatrixWorld(true);
+    _raycaster.setFromCamera(pointer, camera);
+    const meshes = [];
+    for (const body of core.bodies) {
+        if (includeSet && !includeSet.has(body)) continue;
+        if (excludeSet && excludeSet.has(body)) continue;
+        const mesh = body.bodyMesh;
+        if (mesh && isShown(mesh)) meshes.push(mesh);
+    }
+    if (!meshes.length) return null;
+    const hit = _raycaster.intersectObjects(meshes, false).find(item => item.face && item.object?.userData?.poseBody);
+    if (!hit) return null;
+    return {
+        body: hit.object.userData.poseBody,
+        hit,
+        rayOrigin: _raycaster.ray.origin.clone(),
+    };
 }
