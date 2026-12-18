@@ -175,6 +175,20 @@
     height: 100%;
 }
 
+.mcore-p3d-tooltip {
+    position: absolute;
+    z-index: 6;
+    pointer-events: none;
+    padding: 3px 7px;
+    border: 1px solid #62788c;
+    border-radius: 4px;
+    background: #141b22ee;
+    color: #e7f2fb;
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: nowrap;
+}
+
 .mcore-p3d-transform-bar {
     position: absolute;
     left: 8px;

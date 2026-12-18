@@ -6,6 +6,8 @@ import { PoseRenderPasses } from '../util/pose_render_passes.js';
 import { PoseBodyOutlines } from '../util/pose_body_outline.js';
 import { PoseShapeState, validMHRShape, loadMHRShapeBasis } from './shape_state.js';
 import { notifyPoseRegions } from '../util/pose_region_bridge.js';
+import { buildBonePairs, buildChainPairs, pairedBoneIndex, mirrorChainFor, mirrorBoneRotation, mirrorHandlePair } from './pose_symmetry.js';
+import { pickPoseAt } from './pose_picking.js';
 
 const names = ["pelvis", "left_hip", "right_hip", "spine1", "left_knee", "right_knee", "spine2", "left_ankle", "right_ankle", "spine3", "left_foot", "right_foot", "neck", "left_collar", "right_collar", "head", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist"];
 const parents = [-1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 12, 13, 14, 16, 17, 18, 19];
@@ -22,7 +24,11 @@ export const validBodyColor = color => typeof color === 'string' && /^#[0-9a-f]{
 const validScale = value => finiteVector(value, 3) && value.every(s => s > 1e-6 && s <= 1000);
 export const validCameraView = view => finiteVector(view?.position, 3) && finiteVector(view?.target, 3) && validFov(view?.fov) && view.position.some((value, index) => value !== view.target[index]);
 export const copyCameraView = view => ({ position: view.position.slice(), target: view.target.slice(), fov: view.fov });
-const BODY_FIELDS = ['gender', 'source', 'bodyMesh', 'rootControl', 'bodyRoot', 'bones', 'pelvisBone', 'proceduralRotations', 'proceduralInputs', 'material', 'proxyParts', 'rootMarker', 'markers', 'handles', 'poleLinks', 'chains', 'openPose', 'shape'];
+const BODY_FIELDS = ['gender', 'source', 'bodyMesh', 'rootControl', 'bodyRoot', 'bones', 'pelvisBone', 'proceduralRotations', 'proceduralInputs', 'material', 'proxyParts', 'rootMarker', 'markers', 'handles', 'poleLinks', 'chains', 'openPose', 'shape', 'bonePairs', 'chainPairs', 'controlMarkers'];
+const CONTROL_SELECTED_COLOR = new T.Color(0xffd166);
+const CONTROL_HOVER_COLOR = new T.Color(0x8be9fd);
+const CONTROL_PARTNER_COLOR = new T.Color(0xff9f43);
+const _handleWorld = new T.Vector3();
 const BODY_COLORS = ["#d6a85f", "#6fa8d6", "#d68fa8", "#8fd6a8", "#d6c68f", "#a88fd6", "#8fd6d6", "#d68f8f"];
 const EMPTY_SCENE_JSON = '{"version":1,"selected_body_id":null,"floor_visible":true,"outline_enabled":false,"camera":{"position":[0,1.2,5.2],"target":[0,0.95,0],"fov":36},"lighting":{"direction":[-2,3,2]},"bodies":[],"openpose":{"version":2,"width":768,"height":1024,"people":[]}}';
 
@@ -104,6 +110,7 @@ export class Pose3DCore {
         this.selectedBody = null;
         this.activeBody = null;
         this.selected = null;
+        this.hovered = null;
         this.ray = new T.Raycaster();
         this.editorHelpers = new Set();
         this.captureRenderer = null;
@@ -256,6 +263,7 @@ export class Pose3DCore {
         if (!id) id = `body-${++this.nextBodyId}`;
         else this.nextBodyId = Math.max(this.nextBodyId, Number(id.match(/^body-(\d+)$/)?.[1]) || 0);
         const body = { id, prepared, ...Object.fromEntries(BODY_FIELDS.map(key => [key, this[key]])) };
+        body.mirrorX = saved.mirror_x === true;
         const shape = new PoseShapeState(() => this.commit(), () => this.record());
         body.shape = shape;
         this.shape = shape;
@@ -312,6 +320,7 @@ export class Pose3DCore {
 
     build(data) {
         this.bodyMesh = null;
+        this.controlMarkers = new Map();
         this.markers = new T.Group();
         this.handles = new T.Group();
         this.poleLinks = new T.Group();
@@ -369,12 +378,13 @@ export class Pose3DCore {
             clearcoatRoughness: .38,
         });
         this.proxyParts = [];
-        this.rootMarker = new T.Mesh(new T.RingGeometry(.27, .30, 64), new T.MeshBasicMaterial({ color: this.material.color.clone(), side: T.DoubleSide, depthTest: false, depthWrite: false }));
+        this.rootMarker = new T.Mesh(new T.RingGeometry(.27, .30, 64), new T.MeshBasicMaterial({ color: this.material.color.clone(), side: T.DoubleSide, depthTest: false, depthWrite: false, transparent: true }));
         this.rootMarker.name = 'Root controller circle';
         this.rootMarker.rotation.x = -Math.PI / 2;
         this.rootMarker.position.y = .006;
         this.rootMarker.renderOrder = 2;
         this.rootMarker.userData.object = this.rootControl;
+        this.rootMarker.userData.hitRadiusPx = 13;
         this.rootControl.add(this.rootMarker);
         if (data.available) {
             const geo = new T.BufferGeometry();
@@ -416,15 +426,38 @@ export class Pose3DCore {
             for (const i of [10, 11]) ellipsoid(i, [.052, .04, .105], [0, 0, .01]);
         }
         const controls = data.controlJoints ? new Set(data.controlJoints) : null;
+        this.bonePairs = buildBonePairs(this.bones);
+        this.bones.forEach(bone => {
+            bone.userData.restLocalQuaternion = bone.quaternion.clone();
+        });
+        const restResolved = new Set();
+        const resolveRest = bone => {
+            if (restResolved.has(bone)) return;
+            const parent = bone.parent?.isBone ? bone.parent : null;
+            if (parent) resolveRest(parent);
+            const parentRest = parent?.userData.restWorldQuaternion ?? new T.Quaternion();
+            bone.userData.restParentWorldQuaternion = parentRest.clone();
+            bone.userData.restWorldQuaternion = parentRest.clone().multiply(bone.userData.restLocalQuaternion);
+            restResolved.add(bone);
+        };
+        this.bones.forEach(resolveRest);
         this.bones.forEach((bone, i) => {
             if (controls && !controls.has(i)) return;
             const pelvis = bone === this.pelvisBone, color = pelvis ? 0x57e0af : 0xffffff;
             const finger = controls ? fingerNames.some(name => bone.name.includes(name)) : i >= 22;
             const radius = pelvis ? .025 : (finger ? .007 : .0125);
-            const sphere = new T.Mesh(new T.SphereGeometry(radius, 10, 8), new T.MeshBasicMaterial({ color, depthTest: false }));
+            const sphere = new T.Mesh(
+                new T.SphereGeometry(radius, 10, 8),
+                new T.MeshBasicMaterial({ color, depthTest: false, transparent: true }),
+            );
             sphere.renderOrder = 3;
             sphere.userData.object = bone;
+            sphere.userData.baseColor = new T.Color(color);
+            sphere.userData.baseRadius = radius;
+            sphere.userData.pixelRadius = pelvis ? 6.5 : (finger ? 4.5 : 5.5);
+            sphere.userData.hitRadiusPx = finger ? 11 : 14;
             this.markers.add(sphere);
+            this.controlMarkers.set(i, sphere);
         });
         this.bodyRoot.updateMatrixWorld(true);
         this.chains = [];
@@ -438,10 +471,19 @@ export class Pose3DCore {
             const start = this.bones[ids[0]].getWorldPosition(v(0, 0, 0));
             const chain = { name, ids, lengths: [start.distanceTo(joint), joint.distanceTo(end)], enabled: true, lastTarget: end.clone() };
             for (const [kind, position, color] of [['target', end, 0x57e0af], ['pole', joint.clone().add(v(...poleOffset)), 0xd78aff]]) {
-                const handle = new T.Mesh(new T.SphereGeometry(.035, 14, 10), new T.MeshBasicMaterial({ color, depthTest: false }));
+                const handle = new T.Mesh(
+                    new T.SphereGeometry(.035, 14, 10),
+                    new T.MeshBasicMaterial({ color, depthTest: false, transparent: true }),
+                );
                 handle.position.copy(position);
                 handle.renderOrder = 4;
-                handle.userData = { chain, kind };
+                handle.userData = {
+                    chain, kind,
+                    baseColor: new T.Color(color),
+                    baseRadius: .035,
+                    pixelRadius: 8,
+                    hitRadiusPx: 19,
+                };
                 handle.name = `${name} ${kind}`;
                 this.handles.add(handle);
                 chain[kind] = handle;
@@ -458,15 +500,19 @@ export class Pose3DCore {
             this.rememberChainPose(chain);
             this.syncFKChain(chain, true);
         }
+        this.chainPairs = buildChainPairs(this.chains, ns);
         this.openPose = new PoseOpenPose(this.bones, this.bodyMesh, this.source, data.openpose);
         this.updateMarkers();
     }
 
     updateControllerVisibility() {
+        // Controls of every body stay available for one-click picking. The
+        // active body is emphasised through opacity/colour rather than hiding
+        // every other body's controls.
         for (const body of this.bodies) {
-            const visible = body === this.selectedBody;
-            for (const object of [body.markers, body.handles, body.poleLinks, body.rootMarker]) object.visible = visible;
+            for (const object of [body.markers, body.handles, body.poleLinks, body.rootMarker]) object.visible = true;
         }
+        this.refreshControlAppearance();
     }
 
     activateBody(body) {
@@ -483,6 +529,7 @@ export class Pose3DCore {
     selectScene() {
         this.selectedBody = null;
         this.selected = null;
+        this.hovered = null;
         this.updateControllerVisibility();
         this.emit('selection');
         this.emit('ui');
@@ -490,6 +537,7 @@ export class Pose3DCore {
     }
 
     selectObject(object) {
+        if (!object) return;
         if (object.userData.poseBody && object.userData.poseBody !== this.selectedBody) this.activateBody(object.userData.poseBody);
         const chain = object.userData.chain;
         let markersDirty = false;
@@ -505,6 +553,7 @@ export class Pose3DCore {
         }
         if (markersDirty) this.updateMarkers();
         this.selected = object;
+        this.refreshControlAppearance();
         this.emit('selection');
     }
 
@@ -530,22 +579,93 @@ export class Pose3DCore {
         this.updateAllMarkers();
         this.scene.updateMatrixWorld(true);
         camera.updateMatrixWorld(true);
-        const rect = canvas.getBoundingClientRect();
-        if (!rect.width || !rect.height) return null;
-        this.ray.setFromCamera({ x: 2 * (clientX - rect.left) / rect.width - 1, y: 1 - 2 * (clientY - rect.top) / rect.height }, camera);
-        const controls = this.selectedBody ? [...this.selectedBody.markers.children, ...this.selectedBody.handles.children, this.selectedBody.rootMarker] : [];
-        const hits = this.ray.intersectObjects(controls, false).filter(hit => {
-            for (let object = hit.object; object; object = object.parent) if (!object.visible) return false;
-            return true;
-        });
-        // Handles are drawn over joints (depthTest=false, renderOrder=4).
-        // Picking must follow that visible overlay order, not mesh depth alone.
-        hits.sort((a, b) => b.object.renderOrder - a.object.renderOrder || a.distance - b.distance);
-        if (hits.length) return hits[0].object.userData.object ?? hits[0].object;
-        // Only a body-surface click resolves to the character's Root controller.
-        // IK handles also carry poseBody ownership but must remain the target.
-        const mesh = this.ray.intersectObjects(this.bodies.map(body => body.bodyMesh).filter(Boolean), false)[0]?.object;
-        return mesh?.userData.poseBody?.rootControl ?? null;
+        return pickPoseAt(this, clientX, clientY, canvas, camera);
+    }
+
+    setHoverObject(object) {
+        const next = object ?? null;
+        if (this.hovered === next) return;
+        this.hovered = next;
+        this.refreshControlAppearance();
+        this.emit('render');
+    }
+
+    mirrorPartner(object) {
+        const body = object?.userData?.poseBody;
+        if (!body?.mirrorX) return null;
+        if (object.userData.chain) {
+            const chain = mirrorChainFor(body, object.userData.chain);
+            return chain?.[object.userData.kind] ?? null;
+        }
+        if (object.isBone && !object.userData.rootController) {
+            const index = pairedBoneIndex(body, object.userData.index);
+            return index === null ? null : body.bones[index] ?? null;
+        }
+        return null;
+    }
+
+    refreshControlAppearance() {
+        const active = this.selectedBody;
+        const selected = this.selected;
+        const hovered = this.hovered;
+        const selectedPartner = this.mirrorPartner(selected);
+        const hoverPartner = this.mirrorPartner(hovered);
+        for (const body of this.bodies) {
+            const opacity = active ? (body === active ? 1 : .45) : .75;
+            const paint = (source, target, baseColor) => {
+                const material = source?.material;
+                if (!material?.color) return;
+                let color = baseColor;
+                if (target === selected) color = CONTROL_SELECTED_COLOR;
+                else if (target === hovered) color = CONTROL_HOVER_COLOR;
+                else if (target === selectedPartner || target === hoverPartner) color = CONTROL_PARTNER_COLOR;
+                material.color.copy(color);
+                material.opacity = opacity;
+            };
+            for (const marker of body.markers?.children ?? []) {
+                paint(marker, marker.userData.object, marker.userData.baseColor);
+            }
+            for (const handle of body.handles?.children ?? []) {
+                paint(handle, handle, handle.userData.baseColor);
+            }
+            if (body.rootMarker) paint(body.rootMarker, body.rootControl, body.material?.color ?? new T.Color(0xffffff));
+        }
+    }
+
+    updateHandleScales(camera, viewportHeight) {
+        if (!camera || !Number.isFinite(viewportHeight) || viewportHeight <= 0) return;
+        const pixelWorld = 2 * Math.tan(T.MathUtils.degToRad(camera.fov * .5)) / viewportHeight;
+        const selected = this.selected;
+        const hovered = this.hovered;
+        const selectedPartner = this.mirrorPartner(selected);
+        const hoverPartner = this.mirrorPartner(hovered);
+        for (const body of this.bodies) {
+            const sources = [...(body.markers?.children ?? []), ...(body.handles?.children ?? [])];
+            for (const source of sources) {
+                const baseRadius = source.userData.baseRadius;
+                if (!baseRadius) continue;
+                source.getWorldPosition(_handleWorld);
+                const distance = camera.position.distanceTo(_handleWorld);
+                const target = source.userData.object ?? source;
+                const emphasis = target === selected || target === hovered ? 1.35
+                    : (target === selectedPartner || target === hoverPartner ? 1.18 : 1);
+                const desiredPx = source.userData.pixelRadius ?? 5.5;
+                const scale = T.MathUtils.clamp(desiredPx * Math.max(distance, .01) * pixelWorld / baseRadius * emphasis, .05, 100);
+                source.scale.setScalar(scale);
+            }
+        }
+    }
+
+    setBodyMirror(body, enabled) {
+        if (this.loading || this.disposed || !this.bodies.includes(body)) return false;
+        const next = enabled === true;
+        if (body.mirrorX === next) return false;
+        body.mirrorX = next;
+        this.refreshControlAppearance();
+        this.commit();
+        this.emit('settings');
+        this.emit('render');
+        return true;
     }
 
     setFloorVisible(visible) {
@@ -653,36 +773,78 @@ export class Pose3DCore {
         return true;
     }
 
-    applyGizmoTransform(object, mode) {
+    chainAffectedByBone(chain, bone) {
+        if (bone === this.bones[chain.ids[1]]) return true;
+        for (let ancestor = this.bones[chain.ids[0]]; ancestor && ancestor !== this.rootControl; ancestor = ancestor.parent) {
+            if (ancestor === bone) return true;
+        }
+        return false;
+    }
+
+    applyGizmoTransform(object, mode, { commit = true } = {}) {
         if (!object || !this.chains) return;
         if (mode === 'scale') {
             for (const axis of ['x', 'y', 'z']) {
                 object.scale[axis] = T.MathUtils.clamp(Number.isFinite(object.scale[axis]) ? object.scale[axis] : 1, .001, 1000);
             }
         }
-        if (object.userData.chain) object.userData.chain.enabled = true;
-        else if (object.isBone && !object.userData.rootController) {
+        const body = object.userData.poseBody ?? this.bodyContext;
+        if (object.userData.chain) {
+            const chain = object.userData.chain;
+            chain.enabled = true;
+            if (body?.mirrorX) {
+                const partner = mirrorChainFor(body, chain);
+                if (partner) {
+                    partner.enabled = true;
+                    // Moving a target carries its pole first; mirror the final
+                    // positions so both arms/legs keep the same bend plane.
+                    this.followPole(chain);
+                    mirrorHandlePair(chain, partner);
+                }
+            }
+        } else if (object.isBone && !object.userData.rootController) {
+            const partnerBone = body?.mirrorX
+                ? body.bones[pairedBoneIndex(body, object.userData.index) ?? -1] ?? null
+                : null;
+            if (partnerBone) mirrorBoneRotation(object, partnerBone);
             this.updateProceduralRotations();
             this.rootControl.updateMatrixWorld(true);
             for (const chain of this.chains) {
                 // A rotated shoulder/clavicle/spine also changes its descendant
                 // limb. End-joint rotation alone never rotates the pole.
-                let affects = object === this.bones[chain.ids[1]];
-                for (let ancestor = this.bones[chain.ids[0]]; ancestor && ancestor !== this.rootControl; ancestor = ancestor.parent) {
-                    if (ancestor === object) affects = true;
-                }
+                const affectsSource = this.chainAffectedByBone(chain, object);
                 // Pelvis translation retains the existing planted-IK behavior.
-                if (!affects || (object === this.pelvisBone && mode === 'translate')) continue;
-                if (chain.enabled) chain.poleDistance = Math.max(.01, chain.pole.position.distanceTo(this.chainFrame(chain).points[1]));
-                chain.enabled = false;
-                this.syncFKChain(chain, true);
+                if (object === this.pelvisBone && mode === 'translate') continue;
+                const partnerChain = partnerBone ? mirrorChainFor(body, chain) : null;
+                const affectsPartner = partnerChain && partnerBone
+                    ? this.chainAffectedByBone(partnerChain, partnerBone)
+                    : false;
+                if (affectsSource) {
+                    if (chain.enabled) chain.poleDistance = Math.max(.01, chain.pole.position.distanceTo(this.chainFrame(chain).points[1]));
+                    chain.enabled = false;
+                    this.syncFKChain(chain, true);
+                }
+                if (affectsPartner) {
+                    if (partnerChain.enabled) partnerChain.poleDistance = Math.max(.01, partnerChain.pole.position.distanceTo(this.chainFrame(partnerChain).points[1]));
+                    partnerChain.enabled = false;
+                    this.syncFKChain(partnerChain, true);
+                }
             }
         }
         this.refreshChainLengths();
         this.solveIK();
         this.updateMarkers();
-        this.commit();
+        if (commit) this.commit();
         this.emit('transform');
+        if (!commit) this.emit('render');
+    }
+
+    restoreTransientBody(body, snapshot) {
+        if (!body || !snapshot) return;
+        this.restoreBody(body, snapshot);
+        this.refreshControlAppearance();
+        this.emit('transform');
+        this.emit('render');
     }
 
     refreshChainLengths() {
@@ -867,7 +1029,7 @@ export class Pose3DCore {
         for (const body of this.bodies) this.withBody(body, () => this.updateMarkers());
     }
 
-    bodySnapshot(body) {
+    bodySnapshot(body, { editorState = true } = {}) {
         return this.withBody(body, () => {
             this.updateProceduralRotations();
             return {
@@ -876,6 +1038,7 @@ export class Pose3DCore {
                 body: this.gender,
                 source: this.source,
                 body_color: `#${this.material.color.getHexString()}`,
+                ...(editorState ? { mirror_x: body.mirrorX === true } : {}),
                 shape: this.shape.snapshot(),
                 root_transform: {
                     position: this.rootControl.position.toArray(),
@@ -891,8 +1054,8 @@ export class Pose3DCore {
         });
     }
 
-    snapshot() {
-        const bodies = this.bodies.map(body => this.bodySnapshot(body));
+    snapshot({ editorState = true } = {}) {
+        const bodies = this.bodies.map(body => this.bodySnapshot(body, { editorState }));
         const common = {
             version: 1,
             selected_body_id: this.selectedBody?.id ?? null,
@@ -914,6 +1077,7 @@ export class Pose3DCore {
         if (data?.procedural_offsets !== undefined && (!Array.isArray(data.procedural_offsets) || data.procedural_offsets.length !== (body?.proceduralRotations?.length ?? body?.proceduralCount ?? 0) || !data.procedural_offsets.every(q => finiteVector(q, 4) && q.some(x => x !== 0)))) return false;
         return !!body && data?.version === 1 && data.body === body.gender && data.source === body.source &&
             (data.body_color === undefined || validBodyColor(data.body_color)) &&
+            (data.mirror_x === undefined || typeof data.mirror_x === 'boolean') &&
             (data.shape === undefined || validMHRShape(data.shape)) &&
             (data.root_transform === undefined || (finiteVector(data.root_transform?.position, 3) && finiteVector(data.root_transform?.quaternion, 4) && data.root_transform.quaternion.some(x => x !== 0))) &&
             Array.isArray(data.joints) && data.joints.length === body.bones.length &&
@@ -937,6 +1101,7 @@ export class Pose3DCore {
     }
 
     restoreBody(body, data) {
+        if (typeof data.mirror_x === 'boolean') body.mirrorX = data.mirror_x;
         this.withBody(body, () => {
             this.setBodyColor(data.body_color ?? DEFAULT_BODY_COLOR);
             this.shape.restore(data.shape);
@@ -1044,7 +1209,9 @@ export class Pose3DCore {
 
     record() {
         if (this.loading || this.disposed) return;
-        const data = this.snapshot();
+        // Mirror mode and other editor-state preferences persist through
+        // commit(), but Undo/Redo restores poses without flipping that mode.
+        const data = this.snapshot({ editorState: false });
         if (JSON.stringify(data) === JSON.stringify(this.history?.at(-1))) return;
         this.history ??= [];
         this.history.push(data);
@@ -1055,7 +1222,9 @@ export class Pose3DCore {
 
     undo() {
         if (this.loading || this.history?.length < 2) return;
+        const keep = this.selected;
         this.restore(this.history.at(-2));
+        if (keep?.userData?.poseBody === this.selectedBody && this.bodies.includes(this.selectedBody)) this.selectObject(keep);
         this.future.push(this.history.pop());
         this.commit();
         this.emit('history');
@@ -1064,7 +1233,9 @@ export class Pose3DCore {
     redo() {
         if (this.loading || !this.future?.length) return;
         const data = this.future.at(-1);
+        const keep = this.selected;
         this.restore(data);
+        if (keep?.userData?.poseBody === this.selectedBody && this.bodies.includes(this.selectedBody)) this.selectObject(keep);
         this.future.pop();
         this.history.push(data);
         this.commit();
@@ -1112,7 +1283,7 @@ export class Pose3DCore {
         }
         this.commit();
         this.invalidateRegionPainter();
-        this.history = [this.snapshot()];
+        this.history = [this.snapshot({ editorState: false })];
         this.future = [];
         this.emit('structure');
         this.emit('selection');
@@ -1130,6 +1301,7 @@ export class Pose3DCore {
             id: this.selectedBody.id,
             ...(shape ? { source: this.source, body: this.gender, shape } : {}),
             body_color: `#${this.material.color.getHexString()}`,
+            mirror_x: this.selectedBody.mirrorX === true,
         };
         const scale = this.rootControl.scale.toArray();
         if (Array.isArray(scene.bodies)) {

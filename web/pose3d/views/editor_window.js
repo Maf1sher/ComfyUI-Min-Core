@@ -7,6 +7,7 @@ import { PoseLightControl } from '../util/pose_light_control.js';
 import { PoseModelTree, PoseShapePanel } from '../util/pose_shape_control.js';
 import { Pose3DViewport } from './viewport.js';
 import { plainEditorKey, ownsWindowKey } from '../util/editor_keyboard.js';
+import { targetInfo, defaultModeFor, pickControlsAt, pickBodyBoneAt } from '../core/pose_picking.js';
 
 const TOOL_ICONS = {
     rotate: ['M21 10a9 9 0 1 0-2.7 6.4', 'M21 3v7h-7'],
@@ -17,7 +18,7 @@ const TOOL_ICONS = {
 };
 
 let windowZ = 2000;
-const DEFAULT_INFO = 'Click joint / IK target / pole · W: move · E: rotate · R: scale · View: left drag orbit · middle drag pan · scroll zoom (editor only)';
+const DEFAULT_INFO = 'Click a joint / IK handle (drag IK handles to move) · W move · E rotate · R scale · M mirror · F frame selection';
 
 export class Pose3DEditorWindow {
     constructor(facade) {
@@ -31,6 +32,17 @@ export class Pose3DEditorWindow {
         this.transformTools = new Map();
         this.actionButtons = new Map();
         this.restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        this.preferredMode = null;
+        this.infoOverride = '';
+        this.dragTransaction = null;
+        this.pendingHandle = null;
+        this.suppressedGizmo = null;
+        this.hoverFrame = 0;
+        this.hoverPoint = null;
+        this.hoverCandidates = [];
+        this.lastClick = null;
+        this.dragRaycaster = new T.Raycaster();
+        this.dragHit = new T.Vector3();
 
         try {
             this.buildDom();
@@ -177,6 +189,12 @@ export class Pose3DEditorWindow {
         });
         this.outlineButton.title = '4-pixel contrasting body outlines in the preview and images only (output pixels).';
         this.outlineButton.setAttribute('aria-pressed', 'false');
+        this.mirrorButton = addButton('Mirror X: Off', () => {
+            const body = this.core.selectedBody;
+            if (body) this.core.setBodyMirror(body, !body.mirrorX);
+        });
+        this.mirrorButton.title = 'Mirror paired edits (arms, legs, hands, fingers and IK handles) across the active body\'s local X = 0 plane (M).';
+        this.mirrorButton.setAttribute('aria-pressed', 'false');
 
         this.actionsContainer = document.createElement('div');
         this.actionsContainer.className = 'mcore-p3d-actions';
@@ -254,21 +272,27 @@ export class Pose3DEditorWindow {
         canvas.tabIndex = 0;
 
         this.gizmo = new TransformControls(camera, canvas);
-        this.gizmo.setSize(.7);
+        this.gizmo.setSize(.85);
         this.gizmo.setSpace('local');
         this.gizmoHelper = this.gizmo.getHelper();
         this.core.scene.add(this.gizmoHelper);
         this.core.editorHelpers.add(this.gizmoHelper);
+        this.tooltip = document.createElement('div');
+        this.tooltip.className = 'mcore-p3d-tooltip';
+        this.tooltip.hidden = true;
+        this.viewHost.append(this.tooltip);
         this.gizmo.addEventListener('change', () => this.updateTransformTools());
         this.gizmo.addEventListener('dragging-changed', event => {
             this.orbit.enabled = !event.value;
-            if (!event.value) {
-                this.core.commit();
-                this.core.record();
+            if (event.value) {
+                this.beginDrag('gizmo', this.gizmo.object);
+            } else {
+                this.finishDrag(this.dragTransaction);
             }
         });
         this.gizmo.addEventListener('objectChange', () => {
-            this.core.applyGizmoTransform(this.gizmo.object, this.gizmo.mode);
+            if (this.dragTransaction?.cancelled) return;
+            this.core.applyGizmoTransform(this.gizmo.object, this.gizmo.mode, { commit: false });
         });
 
         for (const [mode, label, shortcut] of [['rotate', 'Rotate', 'E'], ['translate', 'Move', 'W'], ['scale', 'Scale', 'R']]) {
@@ -282,7 +306,7 @@ export class Pose3DEditorWindow {
             button.disabled = true;
             this.transformTools.set(mode, button);
         }
-        this.transformTools.get('scale').title = 'Scale (R): root / selected bone. Hand/foot targets scale the end bone; poles only move.';
+        this.transformTools.get('scale').title = 'Scale (R): root, pelvis or selected bone. Paired bones are not scale-mirrored.';
         for (const event of ['pointerdown', 'pointerup', 'pointermove', 'wheel']) {
             this.transformBar.addEventListener(event, e => e.stopPropagation(), { signal: this.abort.signal });
         }
@@ -301,6 +325,188 @@ export class Pose3DEditorWindow {
         this.bindCanvasInteractions(canvas);
     }
 
+    pointerNdc(event, canvas) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+            x: 2 * (event.clientX - rect.left) / rect.width - 1,
+            y: 1 - 2 * (event.clientY - rect.top) / rect.height,
+        };
+    }
+
+    beginDrag(kind, object, extra = {}) {
+        if (!object) return null;
+        const body = object.userData?.poseBody ?? this.core.selectedBody;
+        this.tooltip.hidden = true;
+        this.infoOverride = '';
+        this.dragTransaction = {
+            kind,
+            object,
+            body,
+            snapshot: body ? this.core.bodySnapshot(body) : null,
+            cancelled: false,
+            ...extra,
+        };
+        return this.dragTransaction;
+    }
+
+    finishDrag(transaction = this.dragTransaction) {
+        if (!transaction || this.dragTransaction !== transaction) return;
+        this.dragTransaction = null;
+        if (transaction.cancelled) {
+            // TransformControls mutates its attached object before emitting
+            // objectChange. Once cancelled, those live mutations are ignored,
+            // so re-apply the pre-drag snapshot before the final commit.
+            this.core.restoreTransientBody(transaction.body, transaction.snapshot);
+        }
+        this.core.commit();
+        if (!transaction.cancelled) this.core.record();
+        this.orbit.enabled = !this.gizmo.dragging && !this.pendingHandle;
+        this.updateTransformTools();
+        this.updateInfo();
+    }
+
+    cancelActiveDrag() {
+        const transaction = this.dragTransaction;
+        if (!transaction || transaction.cancelled) return false;
+        transaction.cancelled = true;
+        this.core.restoreTransientBody(transaction.body, transaction.snapshot);
+        this.core.commit();
+        this.updateTransformTools();
+        this.updateInfo();
+        return true;
+    }
+
+    restorePendingHandle() {
+        const pending = this.pendingHandle;
+        this.pendingHandle = null;
+        if (pending) {
+            try {
+                if (this.canvas?.hasPointerCapture(pending.pointerId)) this.canvas.releasePointerCapture(pending.pointerId);
+            } catch {
+                // ignore
+            }
+        }
+        if (this.suppressedGizmo !== null) {
+            this.gizmo.enabled = this.suppressedGizmo;
+            this.gizmo.axis = null;
+            this.suppressedGizmo = null;
+        }
+        if (!this.gizmo.dragging) this.orbit.enabled = true;
+        if (this.canvas) this.canvas.style.cursor = '';
+    }
+
+    startHandleDrag(pending, event) {
+        if (!pending || pending.transaction) return;
+        const canvas = this.canvas;
+        const camera = this.viewport.camera;
+        const handle = pending.handle;
+        if (this.core.selected !== handle) this.core.selectObject(handle);
+        this.lastClick = null;
+        handle.parent?.updateWorldMatrix?.(true, false);
+        const world = handle.getWorldPosition(new T.Vector3());
+        const normal = camera.getWorldDirection(new T.Vector3());
+        const plane = new T.Plane().setFromNormalAndCoplanarPoint(normal, world);
+        this.dragRaycaster.setFromCamera(this.pointerNdc(event, canvas), camera);
+        const hit = new T.Vector3();
+        if (!this.dragRaycaster.ray.intersectPlane(plane, hit)) return;
+        const transaction = this.beginDrag('handle', handle, {
+            handle,
+            plane,
+            startHit: hit.clone(),
+            startWorld: world.clone(),
+        });
+        pending.transaction = transaction;
+        canvas.style.cursor = 'grabbing';
+    }
+
+    updateHandleDrag(pending, event) {
+        const transaction = pending.transaction;
+        if (!transaction || transaction.cancelled) return;
+        this.dragRaycaster.setFromCamera(this.pointerNdc(event, this.canvas), this.viewport.camera);
+        if (!this.dragRaycaster.ray.intersectPlane(transaction.plane, this.dragHit)) return;
+        const targetWorld = this.dragHit.clone().sub(transaction.startHit).add(transaction.startWorld);
+        transaction.handle.parent.updateWorldMatrix(true, false);
+        const local = transaction.handle.parent.worldToLocal(targetWorld);
+        if (event.shiftKey) {
+            const step = .02;
+            local.set(Math.round(local.x / step) * step, Math.round(local.y / step) * step, Math.round(local.z / step) * step);
+        }
+        transaction.handle.position.copy(local);
+        this.core.applyGizmoTransform(transaction.handle, 'translate', { commit: false });
+    }
+
+    clearHover() {
+        this.hoverCandidates = [];
+        this.core.setHoverObject(null);
+        if (this.canvas) this.canvas.style.cursor = '';
+        if (this.tooltip) this.tooltip.hidden = true;
+    }
+
+    updateHover(x, y) {
+        if (this.closed || !this.canvas) return;
+        if (this.gizmo.dragging || this.dragTransaction || this.pendingHandle) {
+            this.clearHover();
+            return;
+        }
+        const candidates = pickControlsAt(this.core, x, y, this.canvas, this.viewport.camera);
+        this.hoverCandidates = candidates;
+        const object = candidates[0]?.object ?? null;
+        this.core.setHoverObject(object);
+        this.canvas.style.cursor = object ? 'pointer' : '';
+        if (!object) {
+            this.tooltip.hidden = true;
+            return;
+        }
+        const info = targetInfo(this.core, object);
+        const partner = this.core.mirrorPartner(object);
+        this.tooltip.textContent = `${info?.label ?? 'Control'}${object.userData?.chain ? ' · drag to move' : ''}${partner ? ' · mirrored' : ''}`;
+        this.tooltip.hidden = false;
+        const rect = this.viewHost.getBoundingClientRect();
+        const left = Math.max(6, Math.min(x - rect.left + 14, rect.width - this.tooltip.offsetWidth - 6));
+        const top = Math.max(6, Math.min(y - rect.top + 14, rect.height - this.tooltip.offsetHeight - 6));
+        this.tooltip.style.left = `${left}px`;
+        this.tooltip.style.top = `${top}px`;
+    }
+
+    scheduleHover(clientX, clientY) {
+        this.hoverPoint = [clientX, clientY];
+        if (this.hoverFrame) return;
+        this.hoverFrame = requestAnimationFrame(() => {
+            this.hoverFrame = 0;
+            if (this.closed || !this.hoverPoint) return;
+            const [x, y] = this.hoverPoint;
+            this.updateHover(x, y);
+        });
+    }
+
+    selectAtPointer(clientX, clientY, cycle = false) {
+        const candidates = pickControlsAt(this.core, clientX, clientY, this.canvas, this.viewport.camera);
+        if (!candidates.length) {
+            this.lastClick = null;
+            const bone = pickBodyBoneAt(this.core, clientX, clientY, this.canvas, this.viewport.camera);
+            if (bone) {
+                this.core.selectObject(bone);
+                this.core.commit();
+            }
+            return;
+        }
+        let index = 0;
+        const now = performance.now();
+        const previous = this.lastClick;
+        const sameSet = previous && previous.candidates.length === candidates.length &&
+            previous.candidates.every((object, i) => object === candidates[i].object);
+        if (cycle && sameSet && now - previous.time < 700 &&
+            Math.hypot(clientX - previous.x, clientY - previous.y) < 5) {
+            index = (previous.index + 1) % candidates.length;
+        }
+        this.lastClick = { x: clientX, y: clientY, time: now, index, candidates: candidates.map(item => item.object) };
+        const object = candidates[index].object;
+        if (this.core.selected !== object) {
+            this.core.selectObject(object);
+            this.core.commit();
+        }
+    }
+
     bindCanvasInteractions(canvas) {
         const core = this.core;
         const signal = this.abort.signal;
@@ -309,25 +515,59 @@ export class Pose3DEditorWindow {
         for (const name of ['pointerdown', 'pointermove', 'pointerup', 'wheel']) {
             canvas.addEventListener(name, () => this.viewport.applyViewAspect(), { capture: true, signal });
         }
-        let start = null, suppressedGizmo = null, middlePan = null;
-        const restoreGizmo = () => {
-            if (suppressedGizmo !== null) {
-                this.gizmo.enabled = suppressedGizmo;
-                this.gizmo.axis = null;
-                suppressedGizmo = null;
-            }
-        };
-        // Capture before TransformControls' bubbling listener. A different IK
-        // handle must be selectable even under the previous control's picker.
-        canvas.addEventListener('pointerdown', event => {
-            if (event.button !== 0 || this.gizmo.dragging) return;
-            const object = core.pickObjectAt(event.clientX, event.clientY, canvas, this.viewport.camera, this.viewport.viewAspect);
-            if (object?.userData.chain && object !== core.selected) {
-                suppressedGizmo = this.gizmo.enabled;
-                this.gizmo.enabled = false;
-                this.gizmo.axis = null;
-            }
+        canvas.addEventListener('pointermove', event => {
+            if (!this.gizmo.dragging) return;
+            const snap = !!event.shiftKey;
+            this.gizmo.setTranslationSnap(snap ? .02 : null);
+            this.gizmo.setRotationSnap(snap ? T.MathUtils.degToRad(5) : null);
+            this.gizmo.setScaleSnap(snap ? .05 : null);
         }, { capture: true, signal });
+
+        let start = null, middlePan = null;
+        // Capture before TransformControls' bubbling listener. Pressing an IK
+        // target or pole selects it and arms a direct screen-plane drag; this
+        // also lets a different handle be grabbed through the old gizmo.
+        canvas.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || this.gizmo.dragging || this.pendingHandle || this.dragTransaction) return;
+            const candidates = pickControlsAt(core, event.clientX, event.clientY, canvas, this.viewport.camera);
+            const previous = this.lastClick;
+            const sameSet = previous && previous.candidates.length === candidates.length &&
+                previous.candidates.every((object, i) => object === candidates[i].object);
+            const repeat = candidates.length > 1 && sameSet && performance.now() - previous.time < 700 &&
+                Math.hypot(event.clientX - previous.x, event.clientY - previous.y) < 5;
+            // Visible pose controls take priority over gizmo rings passing
+            // under them (a hip rotation ring can otherwise cover a hand IK
+            // handle). Gizmo picking still owns presses with no control hit.
+            if (!candidates.length) return;
+            const candidate = candidates[0]?.object;
+            if (!repeat && !candidate?.userData?.chain && !this.gizmo.axis) return;
+            const index = repeat ? (previous.index + 1) % candidates.length : 0;
+            const chosen = candidates[index].object;
+            this.suppressedGizmo = this.gizmo.enabled;
+            this.gizmo.enabled = false;
+            this.gizmo.axis = null;
+            this.orbit.enabled = false;
+            this.pendingHandle = {
+                pointerId: event.pointerId,
+                handle: chosen,
+                object: chosen,
+                canDrag: !!chosen.userData?.chain,
+                candidates: candidates.map(item => item.object),
+                index,
+                startX: event.clientX,
+                startY: event.clientY,
+                moved: false,
+                transaction: null,
+            };
+            try {
+                canvas.setPointerCapture(event.pointerId);
+            } catch {
+                // ignore
+            }
+            this.tooltip.hidden = true;
+            canvas.focus({ preventScroll: true });
+        }, { capture: true, signal });
+
         canvas.addEventListener('pointerdown', event => {
             start = event.button === 0 ? [event.clientX, event.clientY, this.gizmo.dragging] : null;
             if (event.button === 1) {
@@ -343,23 +583,43 @@ export class Pose3DEditorWindow {
             if (event.button === 0) canvas.focus({ preventScroll: true });
         }, { signal });
         canvas.addEventListener('pointermove', event => {
-            if (!middlePan || (event.buttons & 4) === 0) return;
-            const dx = event.clientX - middlePan[0], dy = event.clientY - middlePan[1];
-            middlePan = [event.clientX, event.clientY];
-            const camera = this.viewport.camera, target = this.viewport.cameraTarget;
-            const distance = camera.position.distanceTo(target);
-            const scale = 2 * distance * Math.tan(T.MathUtils.degToRad(camera.fov * .5)) / (canvas.clientHeight || 1);
-            const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-            const up = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-            const delta = right.multiplyScalar(-dx * scale).add(up.multiplyScalar(dy * scale));
-            camera.position.add(delta);
-            target.add(delta);
-            this.orbit.update();
-            camera.updateMatrixWorld(true);
-            this.viewport.invalidate();
-            this.lightControl?.draw();
-            event.preventDefault();
-            event.stopImmediatePropagation();
+            if (this.pendingHandle && event.pointerId === this.pendingHandle.pointerId) {
+                const pending = this.pendingHandle;
+                if (!pending.transaction) {
+                    if (Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY) <= 4) return;
+                    if (!pending.canDrag) {
+                        pending.moved = true;
+                        return;
+                    }
+                    this.startHandleDrag(pending, event);
+                }
+                if (pending.transaction) {
+                    this.updateHandleDrag(pending, event);
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                }
+                return;
+            }
+            if (middlePan && (event.buttons & 4) !== 0) {
+                const dx = event.clientX - middlePan[0], dy = event.clientY - middlePan[1];
+                middlePan = [event.clientX, event.clientY];
+                const camera = this.viewport.camera, target = this.viewport.cameraTarget;
+                const distance = camera.position.distanceTo(target);
+                const scale = 2 * distance * Math.tan(T.MathUtils.degToRad(camera.fov * .5)) / (canvas.clientHeight || 1);
+                const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+                const up = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+                const delta = right.multiplyScalar(-dx * scale).add(up.multiplyScalar(dy * scale));
+                camera.position.add(delta);
+                target.add(delta);
+                this.orbit.update();
+                camera.updateMatrixWorld(true);
+                this.viewport.invalidate();
+                this.lightControl?.draw();
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
+            if (!event.buttons) this.scheduleHover(event.clientX, event.clientY);
         }, { signal });
         canvas.addEventListener('pointerup', event => {
             if (event.button === 1) {
@@ -369,21 +629,50 @@ export class Pose3DEditorWindow {
             }
         }, { signal });
         canvas.addEventListener('pointerup', event => {
-            if (event.button !== 0) return;
-            restoreGizmo();
+            if (!this.pendingHandle || event.pointerId !== this.pendingHandle.pointerId) return;
+            const pending = this.pendingHandle;
+            if (pending.transaction) {
+                this.finishDrag(pending.transaction);
+            } else if (!pending.moved) {
+                if (core.selected !== pending.object) {
+                    core.selectObject(pending.object);
+                    core.commit();
+                }
+                this.lastClick = {
+                    x: event.clientX,
+                    y: event.clientY,
+                    time: performance.now(),
+                    index: pending.index,
+                    candidates: pending.candidates,
+                };
+                this.scheduleHover(event.clientX, event.clientY);
+            }
+            this.restorePendingHandle();
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }, { signal });
+        canvas.addEventListener('pointerup', event => {
+            if (event.button !== 0 || this.pendingHandle) return;
             const pressed = start;
             start = null;
             if (!pressed || pressed[2] || Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) > 4 || this.gizmo.axis) return;
-            const object = core.pickObjectAt(event.clientX, event.clientY, canvas, this.viewport.camera, this.viewport.viewAspect);
-            if (object) {
-                core.selectObject(object);
-                core.commit();
-            }
+            this.selectAtPointer(event.clientX, event.clientY, true);
+            this.scheduleHover(event.clientX, event.clientY);
+        }, { signal });
+        canvas.addEventListener('pointerleave', () => {
+            if (this.pendingHandle || this.dragTransaction) return;
+            this.hoverPoint = null;
+            this.clearHover();
         }, { signal });
         canvas.addEventListener('pointercancel', () => {
-            restoreGizmo();
+            if (this.dragTransaction) this.cancelActiveDrag();
+            if (this.pendingHandle) {
+                if (this.pendingHandle.transaction) this.finishDrag(this.pendingHandle.transaction);
+                this.restorePendingHandle();
+            }
             start = null;
             middlePan = null;
+            this.clearHover();
         }, { signal });
     }
 
@@ -400,7 +689,8 @@ export class Pose3DEditorWindow {
         });
         on('selection', () => {
             if (this.closed) return;
-            this.resetGizmoForSelection();
+            this.infoOverride = '';
+            this.attachGizmoForSelection();
             this.syncTreeSelection();
             this.updateTransformTools();
             this.updateInfo();
@@ -409,7 +699,7 @@ export class Pose3DEditorWindow {
         on('structure', () => {
             if (this.closed) return;
             this.rebuildTree();
-            this.ensureGizmoAttached();
+            this.attachGizmoForSelection();
             this.updateTransformTools();
             this.updateInfo();
             this.syncUiState();
@@ -417,6 +707,8 @@ export class Pose3DEditorWindow {
         on('settings', () => {
             if (this.closed) return;
             this.syncSettingsControls();
+            this.attachGizmoForSelection();
+            this.updateInfo();
         });
         on('history', () => {
             if (this.closed) return;
@@ -442,7 +734,7 @@ export class Pose3DEditorWindow {
     syncAll() {
         this.note.textContent = this.core.status ?? '';
         this.rebuildTree();
-        this.ensureGizmoAttached();
+        this.attachGizmoForSelection();
         this.updateInfo();
         this.syncUiState();
         this.refreshActions();
@@ -474,8 +766,15 @@ export class Pose3DEditorWindow {
         this.outlineButton.textContent = core.outlineEnabled ? 'Outline: On' : 'Outline: Off';
         this.outlineButton.setAttribute('aria-pressed', String(core.outlineEnabled));
         this.outlineButton.style.backgroundColor = core.outlineEnabled ? '#36536b' : '';
+        const body = core.selectedBody;
+        const mirror = !!body?.mirrorX;
+        this.mirrorButton.textContent = mirror ? 'Mirror X: On' : 'Mirror X: Off';
+        this.mirrorButton.setAttribute('aria-pressed', String(mirror));
+        this.mirrorButton.style.backgroundColor = mirror ? '#36536b' : '';
+        this.mirrorButton.style.borderColor = mirror ? '#83a9c9' : '#606060';
         const loading = core.loading || core.disposed;
         for (const button of [this.floorButton, this.outlineButton]) button.disabled = loading;
+        this.mirrorButton.disabled = loading || !body;
     }
 
     rebuildTree() {
@@ -509,54 +808,40 @@ export class Pose3DEditorWindow {
         for (const [body, panel] of this.panels) panel.select(body === this.core.selectedBody);
     }
 
-    resetGizmoForSelection() {
-        const object = this.core.selected;
-        if (!object) {
-            this.gizmo.detach();
-            this.updateTransformTools();
-            return;
-        }
-        this.gizmo.attach(object);
-        if (object.userData.rootController || object.userData.chain || object === this.core.pelvisBone) {
-            this.gizmo.setMode('translate');
-            this.gizmo.setSpace('world');
-        } else {
-            this.gizmo.setMode('rotate');
-            this.gizmo.setSpace('local');
-        }
-        this.updateTransformTools();
+    gizmoSpaceFor(object, mode) {
+        if (object.userData.rootController) return mode === 'translate' ? 'world' : 'local';
+        if (object.userData.chain) return 'world';
+        if (object === this.core.pelvisBone) return mode === 'scale' ? 'local' : 'world';
+        return 'local';
     }
 
-    ensureGizmoAttached() {
+    attachGizmoForSelection(mode = null) {
         const object = this.core.selected;
-        if (!object) {
+        const info = targetInfo(this.core, object);
+        if (!object || !info) {
             if (this.gizmo.object) this.gizmo.detach();
             this.updateTransformTools();
             return;
         }
-        if (this.gizmo.object !== object) {
-            this.gizmo.attach(object);
-            if (object.userData.rootController || object.userData.chain || object === this.core.pelvisBone) {
-                this.gizmo.setMode('translate');
-                this.gizmo.setSpace('world');
-            } else {
-                this.gizmo.setMode('rotate');
-                this.gizmo.setSpace('local');
-            }
+        if (this.gizmo.object !== object) this.gizmo.attach(object);
+        let chosen = mode;
+        if (!chosen || !info.allowed.includes(chosen)) {
+            chosen = this.preferredMode && info.allowed.includes(this.preferredMode)
+                ? this.preferredMode
+                : defaultModeFor(this.core, object) ?? info.allowed[0];
         }
+        if (!info.allowed.includes(chosen)) chosen = info.allowed[0];
+        this.gizmo.setMode(chosen);
+        this.gizmo.setSpace(this.gizmoSpaceFor(object, chosen));
         this.updateTransformTools();
     }
 
     updateTransformTools() {
         const core = this.core;
-        const object = core.selected;
-        const chain = object?.userData.chain;
-        const pole = chain && object.userData.kind === 'pole';
-        const root = object?.userData.rootController;
-        const pelvis = object === core.pelvisBone;
+        const info = targetInfo(core, core.selected);
         for (const [mode, button] of this.transformTools) {
-            const allowed = mode === 'translate' ? root || chain || pelvis : mode === 'rotate' ? !pole && !pelvis : !pole;
-            button.disabled = core.loading || core.disposed || !object || !allowed;
+            const allowed = !!info?.allowed.includes(mode);
+            button.disabled = core.loading || core.disposed || !info || !allowed;
             const active = !button.disabled && this.gizmo.mode === mode;
             button.setAttribute('aria-pressed', String(active));
             button.style.backgroundColor = active ? '#36536b' : '#333';
@@ -567,41 +852,45 @@ export class Pose3DEditorWindow {
     }
 
     updateInfo() {
+        if (this.infoOverride) {
+            this.info.textContent = this.infoOverride;
+            return;
+        }
         const object = this.core.selected;
-        this.info.textContent = object
-            ? `${object.name} · White: rotate / scale · Green/Purple: move · W move / E rotate / R scale (no pole scale)`
-            : DEFAULT_INFO;
+        const info = targetInfo(this.core, object);
+        if (!object || !info) {
+            this.info.textContent = DEFAULT_INFO;
+            return;
+        }
+        const names = { translate: 'W Move', rotate: 'E Rotate', scale: 'R Scale' };
+        const partner = this.core.mirrorPartner(object);
+        const operations = info.allowed.map(mode => names[mode]).join(' / ');
+        this.info.textContent = `${info.label} · ${operations}${partner ? ' · mirror linked' : ''} · drag IK handles directly · Esc cancels drag`;
     }
 
     setMode(mode) {
         const selected = this.core.selected;
-        if (!selected || !['translate', 'rotate', 'scale'].includes(mode)) return;
-        const chain = selected.userData.chain;
-        const body = selected.userData.poseBody;
-        const bones = body?.bones ?? this.core.bones;
-        if (chain) {
-            if (selected.userData.kind === 'pole') mode = 'translate';
-            if (mode === 'rotate' || mode === 'scale') {
-                this.gizmo.attach(bones[chain.ids[2]]);
-                this.gizmo.setSpace('local');
-            } else {
-                this.gizmo.attach(selected);
-                this.gizmo.setSpace('world');
-            }
-        } else if (selected.userData.rootController) {
-            this.gizmo.attach(selected);
-            this.gizmo.setSpace(mode === 'translate' ? 'world' : 'local');
-        } else if (selected === this.core.pelvisBone) {
-            if (mode !== 'scale') mode = 'translate';
-            this.gizmo.attach(selected);
-            this.gizmo.setSpace(mode === 'scale' ? 'local' : 'world');
-        } else {
-            if (mode !== 'scale') mode = 'rotate';
-            this.gizmo.attach(selected);
-            this.gizmo.setSpace('local');
+        if (!selected || !['translate', 'rotate', 'scale'].includes(mode)) return false;
+        const info = targetInfo(this.core, selected);
+        if (!info) return false;
+        if (!info.allowed.includes(mode)) {
+            this.infoOverride = `${info.label}: ${info.reasons?.[mode] ?? `only ${info.allowed.join(', ')} is available`}.`;
+            this.updateInfo();
+            return false;
         }
-        this.gizmo.setMode(mode);
-        this.updateTransformTools();
+        this.infoOverride = '';
+        this.preferredMode = mode;
+        this.attachGizmoForSelection(mode);
+        this.updateInfo();
+        return true;
+    }
+
+    frameSelection() {
+        const object = this.core.selected;
+        if (!object || !this.viewport) return;
+        const world = object.getWorldPosition(new T.Vector3());
+        const radius = object.userData.chain ? .55 : (object.userData.rootController ? .95 : .4);
+        this.viewport.frameAt(world, radius);
     }
 
     resetPose() {
@@ -619,15 +908,38 @@ export class Pose3DEditorWindow {
         if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
+            if (this.dragTransaction && !this.dragTransaction.cancelled) {
+                this.cancelActiveDrag();
+                const pending = this.pendingHandle;
+                if (pending?.transaction) {
+                    this.finishDrag(pending.transaction);
+                    this.restorePendingHandle();
+                }
+                return;
+            }
             this.close();
             return;
         }
         if (event.target === this.canvas && ownsWindowKey(event, this.root) && plainEditorKey(event)) {
-            const mode = { w: 'translate', e: 'rotate', r: 'scale' }[event.key.toLowerCase()];
+            const key = event.key.toLowerCase();
+            const mode = { w: 'translate', e: 'rotate', r: 'scale' }[key];
             if (mode) {
                 event.preventDefault();
                 event.stopPropagation();
                 this.setMode(mode);
+                return;
+            }
+            if (key === 'm') {
+                event.preventDefault();
+                event.stopPropagation();
+                const body = this.core.selectedBody;
+                if (body) this.core.setBodyMirror(body, !body.mirrorX);
+                return;
+            }
+            if (key === 'f') {
+                event.preventDefault();
+                event.stopPropagation();
+                this.frameSelection();
                 return;
             }
         }
@@ -654,6 +966,9 @@ export class Pose3DEditorWindow {
     close() {
         if (this.closed) return;
         this.closed = true;
+        if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame);
+        this.hoverFrame = 0;
+        this.core.setHoverObject(null);
         for (const unsubscribe of this.coreUnsubscribes.splice(0)) {
             try {
                 unsubscribe();

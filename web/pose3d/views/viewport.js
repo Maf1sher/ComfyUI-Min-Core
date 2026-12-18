@@ -136,11 +136,29 @@ export class Pose3DViewport {
 
     renderNow() {
         if (this.disposed) return;
+        if (this.mode === 'editor') {
+            this.core.updateHandleScales?.(this.camera, this.renderer.domElement.clientHeight);
+        }
         this.core.renderScene(this.renderer, {
             includeHelpers: this.mode === 'editor',
             aspect: this.viewAspect,
             camera: this.camera,
         });
+    }
+
+    frameAt(point, radius = 1) {
+        if (this.disposed || this.mode !== 'editor' || !point) return;
+        const target = point.isVector3 ? point : new T.Vector3(point.x, point.y, point.z);
+        const current = this.camera.position.clone().sub(this.cameraTarget);
+        const direction = current.lengthSq() > 1e-8 ? current.normalize() : new T.Vector3(0, 0, 1);
+        const fov = T.MathUtils.degToRad(this.camera.fov || 36);
+        const aspect = this.viewAspect > 0 ? this.viewAspect : 1;
+        const distance = Math.max(1.2, radius / Math.max(.15, Math.tan(fov * .5) * Math.min(1, aspect)) * 1.35);
+        this.cameraTarget.copy(target);
+        this.camera.position.copy(target).addScaledVector(direction, distance);
+        this.orbit.update();
+        this.onViewChange?.();
+        this.invalidate();
     }
 
     dispose() {
