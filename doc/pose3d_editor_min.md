@@ -45,9 +45,14 @@ runtime, and no other custom node pack is required for the editor. See
 5. In the window toolbar click **Load poses from inputs**. The node queues a small
    temporary prompt that contains only the two SAM branches and an internal
    converter. Existing results are reused when ComfyUI has them cached.
-6. Edit the bodies in the window: select a joint/limb/IK target, use **W / E /
-   R** or the transform tools, adjust shape sliders, move the root, change body
-   color/root size, lighting, floor and outline visibility.
+6. Edit the bodies in the window. Click any joint or IK handle; clicking a body
+   surface selects its nearest bone/control, and the root circle selects the
+   whole-body controller. Hover shows the control name. Click the same spot
+   again quickly to cycle controls stacked under the cursor. Use **W / E / R**
+   or the transform buttons for the operations available on the selection,
+   drag green IK targets or purple poles directly to move them, adjust shape
+   sliders, move the root, change body color/root size, lighting, floor and
+   outline visibility.
 7. Queue the workflow. The editor renders the current scene into the `images`,
    `openpose`, `depth`, `normal`, `color_id` and `region painter` outputs.
 
@@ -91,13 +96,46 @@ runtime, and no other custom node pack is required for the editor. See
   **Reset view** resets the node's output camera to the default framing.
 - Keyboard shortcuts `W` (move), `E` (rotate) and `R` (scale) work in the editor
   window while the 3D viewport has focus. Typing in number fields does not
-  trigger them.
+  trigger them. A tool is used only on the selected object: coordinates and
+  handles never silently switch the gizmo to another object. IK targets, IK
+  poles and the pelvis support move (pelvis also supports scale); bones support
+  rotate and scale; the root supports all three. `F` frames the selection in
+  the editor view without moving the output camera. Hold `Shift` while dragging
+  to snap (2 cm, 5 degrees or 0.05 scale for the gizmo; 2 cm for direct IK
+  handle moves).
+- **Direct IK editing:** press and drag a green target or purple pole to move
+  it in the view-facing plane through the control. Axis arrows remain available
+  for constrained moves. Drag target moves its pole with it as before.
+- **Mirror X:** the toolbar button (or `M`) toggles mirror-linked editing for
+  the active body. The mirror plane is `X = 0` in that body's root-controller
+  space, so it follows the body's placement and rotation. Edits to paired
+  limbs, hands/fingers, IK targets and IK poles are reflected onto the opposite
+  side; the side first touched drives the other one. Rotations are mirrored
+  relative to the rest pose and hierarchy, and IK remains enabled/disabled
+  consistently on both sides. Toggling does not overwrite an existing pose;
+  the first edit symmetrises only the affected pair (and its opposite IK
+  chain). Centre controls (root, pelvis, spine, neck, head) are not copied.
+  Paired bone scale is disabled while Mirror X is on because it changes
+  proportions rather than pose; body shape and root size remain shared. The
+  setting is stored per body as optional `mirror_x` in `pose_data` and older
+  scenes load with it off.
+- All controls of every body remain pickable; the selected body is drawn at
+  full opacity and the others are dimmed. Control markers keep a minimum screen
+  size and a larger pixel hit area, with hover/selection/opposite-partner
+  highlighting. Re-clicking the same pixel quickly cycles overlapping controls
+  (for example a wrist joint stacked under an IK target).
+- Pressing `Esc` while dragging cancels that gesture and restores the pose from
+  before the drag. Otherwise `Esc` closes the window as before. One drag is one
+  undo step; the scene widget is serialised when the drag ends rather than on
+  every pointer move.
 - Importing poses, adding bodies and `Reset pose` refresh the model tree and
   shape panels in the open window and the live preview in the node. Loading
   poses from inputs fits only the editor's local view to the imported bodies;
   it leaves the node's output camera unchanged.
-- Undo/redo in the editor restores the edited poses and scene settings, but
-  keeps the node's current output camera and saved camera view unchanged.
+- Undo/redo in the editor restores the edited poses and scene settings, keeps
+  the node's current output camera and saved camera view unchanged, preserves
+  the Mirror X preference and keeps the selected control/tool when that control
+  still exists (otherwise it falls back to the body root).
 
 The imported scene is saved in the workflow through the hidden `pose_data`
 widget. The browser capture (`render_data`) is transient: it is cleared after
