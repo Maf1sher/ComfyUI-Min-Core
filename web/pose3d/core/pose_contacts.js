@@ -3,6 +3,10 @@
 import * as T from '../vendor/three/three.module.min.js';
 
 export const DEFAULT_CONTACT_OFFSET = 0.012;
+export const DEFAULT_ARM_CONTACT_OFFSET = 0.025;
+export const DEFAULT_LEG_CONTACT_OFFSET = 0.04;
+export const MIN_CONTACT_OFFSET = -0.05;
+export const MAX_CONTACT_OFFSET = 0.25;
 const MAX_CONTACTS = 256;
 
 const _v1 = new T.Vector3();
@@ -13,10 +17,23 @@ const _normalMatrix = new T.Matrix3();
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const finiteVec3 = value => Array.isArray(value) && value.length === 3 && value.every(finite);
+const roundOffset = value => Math.round(value * 1e6) / 1e6;
 
 function idList(bodyIds) {
     if (bodyIds instanceof Set) return bodyIds;
     return new Set(Array.isArray(bodyIds) ? bodyIds : []);
+}
+
+export function clampContactOffset(value, fallback = DEFAULT_CONTACT_OFFSET) {
+    if (!finite(value)) return fallback;
+    return Math.max(MIN_CONTACT_OFFSET, Math.min(MAX_CONTACT_OFFSET, value));
+}
+
+export function defaultContactOffset(chain) {
+    const name = String(chain?.name ?? '').toLowerCase();
+    if (name.includes('leg') || name.includes('foot')) return DEFAULT_LEG_CONTACT_OFFSET;
+    if (name.includes('arm') || name.includes('wrist')) return DEFAULT_ARM_CONTACT_OFFSET;
+    return DEFAULT_CONTACT_OFFSET;
 }
 
 function validAnchorData(anchor) {
@@ -24,16 +41,20 @@ function validAnchorData(anchor) {
     if (!Array.isArray(anchor.face) || anchor.face.length !== 3 || !anchor.face.every(index => Number.isInteger(index) && index >= 0)) return false;
     if (!finiteVec3(anchor.barycentric)) return false;
     if (anchor.normal_sign !== 1 && anchor.normal_sign !== -1) return false;
-    return finite(anchor.offset) && anchor.offset >= 0 && anchor.offset <= 1;
+    return finite(anchor.offset) && anchor.offset >= -0.5 && anchor.offset <= 1;
 }
 
 function validContactEntry(contact, knownBodyIds) {
     if (!contact || typeof contact !== 'object') return false;
     if (typeof contact.id !== 'string' || !contact.id || contact.id.length > 80) return false;
     if (contact.type !== 'limb_surface') return false;
+    if (contact.enabled !== undefined && typeof contact.enabled !== 'boolean') return false;
     if (!contact.a || typeof contact.a !== 'object') return false;
     if (typeof contact.a.body_id !== 'string' || !knownBodyIds.has(contact.a.body_id)) return false;
     if (typeof contact.a.chain !== 'string' || !contact.a.chain || contact.a.chain.length > 80) return false;
+    if (contact.a.local_offset !== undefined) {
+        if (!finiteVec3(contact.a.local_offset) || contact.a.local_offset.some(value => Math.abs(value) > 2)) return false;
+    }
     if (!contact.b || typeof contact.b !== 'object') return false;
     if (typeof contact.b.body_id !== 'string' || !knownBodyIds.has(contact.b.body_id)) return false;
     if (contact.b.body_id === contact.a.body_id) return false;
@@ -56,7 +77,12 @@ function cloneContact(contact) {
     return {
         id: contact.id,
         type: contact.type,
-        a: { body_id: contact.a.body_id, chain: contact.a.chain },
+        enabled: contact.enabled !== false,
+        a: {
+            body_id: contact.a.body_id,
+            chain: contact.a.chain,
+            local_offset: finiteVec3(contact.a.local_offset) ? contact.a.local_offset.slice() : [0, 0, 0],
+        },
         b: {
             body_id: contact.b.body_id,
             face: contact.b.face.slice(),
@@ -146,8 +172,7 @@ function findBone(body, tokens, suffixes) {
     return null;
 }
 
-// Local point on the IK end bone used for the physical contact (palm center or sole/ball area).
-export function contactPointLocal(body, chain) {
+function defaultContactPointLocal(body, chain) {
     const end = body?.bones?.[chain?.ids?.[2]];
     if (!end) return new T.Vector3();
     const tokens = sideTokens(body, chain);
@@ -173,18 +198,66 @@ export function contactPointLocal(body, chain) {
     return new T.Vector3();
 }
 
-export function resolveChainContactPointWorld(body, chain) {
+// Local point on the IK end bone used for the physical contact (palm center or sole/ball area).
+export function contactPointLocal(body, chain, localOffset = null) {
+    const point = defaultContactPointLocal(body, chain);
+    if (finiteVec3(localOffset)) point.add(new T.Vector3().fromArray(localOffset));
+    return point;
+}
+
+export function contactPointPresets(body, chain) {
+    if (!body || !chain) return { kind: 'limb', presets: [{ id: 'default', label: 'Default', offset: [0, 0, 0] }] };
+    body.rootControl.updateMatrixWorld(true);
+    const chainName = String(chain.name ?? '').toLowerCase();
+    const end = body.bones?.[chain.ids?.[2]];
+    const endName = String(end?.name ?? '').toLowerCase();
+    const arm = chainName.includes('arm') || endName.includes('wrist');
+    const leg = chainName.includes('leg') || endName.includes('foot');
+    if (arm) {
+        const base = defaultContactPointLocal(body, chain);
+        const offset = [roundOffset(base.x), roundOffset(base.y), roundOffset(base.z)];
+        if (base.lengthSq() > 1e-12) {
+            return {
+                kind: 'arm',
+                presets: [
+                    { id: 'palm', label: 'Palm', offset: [0, 0, 0] },
+                    { id: 'wrist', label: 'Wrist', offset: offset.map(value => -value) },
+                    { id: 'knuckles', label: 'Knuckles', offset },
+                ],
+            };
+        }
+        return { kind: 'arm', presets: [{ id: 'palm', label: 'Palm', offset: [0, 0, 0] }] };
+    }
+    if (leg) {
+        const base = defaultContactPointLocal(body, chain);
+        const offset = [roundOffset(base.x), roundOffset(base.y), roundOffset(base.z)];
+        if (base.lengthSq() > 1e-12) {
+            return {
+                kind: 'leg',
+                presets: [
+                    { id: 'midfoot', label: 'Sole / midfoot', offset: [0, 0, 0] },
+                    { id: 'ankle', label: 'Ankle', offset: offset.map(value => -value) },
+                    { id: 'ball', label: 'Ball / toe', offset },
+                ],
+            };
+        }
+        return { kind: 'leg', presets: [{ id: 'midfoot', label: 'Sole / midfoot', offset: [0, 0, 0] }] };
+    }
+    return { kind: 'limb', presets: [{ id: 'default', label: 'Default', offset: [0, 0, 0] }] };
+}
+
+export function resolveChainContactPointWorld(body, chain, localOffset = null) {
     const end = body?.bones?.[chain?.ids?.[2]];
     if (!end) return null;
-    const local = contactPointLocal(body, chain);
+    const local = contactPointLocal(body, chain, localOffset);
     return local.applyMatrix4(end.matrixWorld);
 }
 
-function desiredTargetWorld(body, chain, anchorPoint) {
+function desiredTargetWorld(body, chain, anchorPoint, localOffset = null) {
     const end = body?.bones?.[chain?.ids?.[2]];
     if (!end) return null;
     const endWorld = end.getWorldPosition(new T.Vector3());
-    const contactWorld = resolveChainContactPointWorld(body, chain);
+    const contactWorld = resolveChainContactPointWorld(body, chain, localOffset);
     if (!contactWorld) return null;
     const delta = contactWorld.sub(endWorld);
     return anchorPoint.clone().sub(delta);
@@ -215,7 +288,7 @@ export function contactAnchorFromHit(body, hit, { offset = DEFAULT_CONTACT_OFFSE
         face,
         barycentric,
         normal_sign: 1,
-        offset: Number.isFinite(offset) ? Math.max(0, Math.min(1, offset)) : DEFAULT_CONTACT_OFFSET,
+        offset: finite(offset) ? offset : DEFAULT_CONTACT_OFFSET,
     };
     if (rayOrigin) {
         const resolved = resolveSurfaceAnchor(body, anchor);
@@ -229,6 +302,25 @@ export function contactAnchorFromHit(body, hit, { offset = DEFAULT_CONTACT_OFFSE
     return anchor;
 }
 
+export function evaluateContact(core, contact, { updateWorld = true } = {}) {
+    const bodyA = core.bodies.find(body => body.id === contact?.a?.body_id);
+    const bodyB = core.bodies.find(body => body.id === contact?.b?.body_id);
+    const chain = bodyA?.chains?.find(item => item.name === contact?.a?.chain);
+    if (!bodyA || !bodyB || !chain || !bodyB.bodyMesh) return { valid: false, reached: false };
+    if (updateWorld) {
+        bodyA.rootControl.updateMatrixWorld(true);
+        bodyB.rootControl.updateMatrixWorld(true);
+    }
+    const anchor = resolveSurfaceAnchor(bodyB, contact.b);
+    if (!anchor) return { valid: false, reached: false };
+    const target = desiredTargetWorld(bodyA, chain, anchor.point, contact.a.local_offset);
+    if (!target) return { valid: false, reached: false };
+    const root = bodyA.bones[chain.ids[0]].getWorldPosition(new T.Vector3());
+    const reach = (chain.lengths?.[0] ?? 0) + (chain.lengths?.[1] ?? 0);
+    const distance = root.distanceTo(target);
+    return { valid: true, reached: distance <= reach + 0.005, distance, reach, anchor, target };
+}
+
 export function solveContacts(core, { maxPasses = 4 } = {}) {
     const contacts = core?.contacts;
     if (!Array.isArray(contacts) || !contacts.length) return false;
@@ -238,7 +330,9 @@ export function solveContacts(core, { maxPasses = 4 } = {}) {
     updateWorld();
     const entries = [];
     for (const contact of contacts) {
+        contact._paused = contact.enabled === false;
         contact._invalid = false;
+        if (contact._paused) continue;
         const bodyA = core.bodies.find(body => body.id === contact.a.body_id);
         const bodyB = core.bodies.find(body => body.id === contact.b.body_id);
         const chain = bodyA?.chains?.find(item => item.name === contact.a.chain);
@@ -263,7 +357,7 @@ export function solveContacts(core, { maxPasses = 4 } = {}) {
                 entry.targetWorld = null;
                 continue;
             }
-            const target = desiredTargetWorld(bodyA, chain, anchor.point);
+            const target = desiredTargetWorld(bodyA, chain, anchor.point, contact.a.local_offset);
             if (!target) {
                 entry.invalid = true;
                 entry.targetWorld = null;

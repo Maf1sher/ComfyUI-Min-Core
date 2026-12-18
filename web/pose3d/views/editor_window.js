@@ -5,6 +5,7 @@ import * as T from '../vendor/three/three.module.min.js';
 import { TransformControls } from '../vendor/three/TransformControls.js';
 import { PoseLightControl } from '../util/pose_light_control.js';
 import { PoseModelTree, PoseShapePanel } from '../util/pose_shape_control.js';
+import { PoseContactPanel } from '../util/pose_contact_controls.js';
 import { Pose3DViewport } from './viewport.js';
 import { plainEditorKey, ownsWindowKey } from '../util/editor_keyboard.js';
 import { targetInfo, defaultModeFor, pickControlsAt, pickBodyBoneAt, pickContactAt, pickSurfaceHitAt } from '../core/pose_picking.js';
@@ -19,7 +20,7 @@ const TOOL_ICONS = {
 
 let windowZ = 2000;
 const DEFAULT_INFO = 'Click a joint / IK handle (drag IK handles to move) · W move · E rotate · R scale · M mirror · F frame selection';
-const DEFAULT_CONTACT_INFO = 'Contact mode: drag a hand/foot IK target onto another body to create a contact · C toggles mode · W move · E rotate · R scale · M mirror · F frame selection';
+const DEFAULT_CONTACT_INFO = 'Contact mode: click a marker or an entry in Contacts · A arms Attach on drop (preview, then release to attach) · C toggles mode · W move · E rotate · R scale · M mirror · F frame selection';
 
 export class Pose3DEditorWindow {
     constructor(facade) {
@@ -35,6 +36,8 @@ export class Pose3DEditorWindow {
         this.restoreFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         this.preferredMode = null;
         this.infoOverride = '';
+        this.attachArmed = false;
+        this.pendingRepinContact = null;
         this.dragTransaction = null;
         this.pendingHandle = null;
         this.suppressedGizmo = null;
@@ -120,6 +123,9 @@ export class Pose3DEditorWindow {
                 this.core.selectScene();
             },
         );
+        this.contactPanel = new PoseContactPanel(this.modelTree.root, this.core, {
+            onRepin: contact => this.startRepin(contact),
+        });
 
         this.viewHost = document.createElement('div');
         this.viewHost.className = 'mcore-p3d-view-host';
@@ -212,8 +218,23 @@ export class Pose3DEditorWindow {
         this.contactButton = addButton('Contact mode: Off', () => {
             this.core.setContactMode(!this.core.contactMode);
         });
-        this.contactButton.title = 'Show IK targets for all bodies and create contacts by dragging a hand/foot IK target onto another body surface (C).';
+        this.contactButton.title = 'Show IK targets for all bodies, contact markers and the Contacts panel (C).';
         this.contactButton.setAttribute('aria-pressed', 'false');
+        this.attachButton = addButton('Attach on drop: Off', () => this.toggleAttachArmed());
+        this.attachButton.title = 'When armed, releasing a hand/foot IK target over another body creates a contact at the previewed point (A). Off by default so regular dragging never creates contacts.';
+        this.attachButton.setAttribute('aria-pressed', 'false');
+        this.pauseContactButton = addButton('Pause contact', () => {
+            const contact = this.core.selectedContact;
+            if (contact) this.core.setContactEnabled(contact, contact.enabled === false);
+        });
+        this.pauseContactButton.title = 'Pause or resume the selected contact so the limb can be posed freely or snapped back to its anchor (P).';
+        this.pauseContactButton.setAttribute('aria-pressed', 'false');
+        this.repinContactButton = addButton('Re-pin contact', () => {
+            if (this.pendingRepinContact) this.cancelRepin();
+            else if (this.core.selectedContact) this.startRepin(this.core.selectedContact);
+        });
+        this.repinContactButton.title = 'Move the selected contact anchor by clicking a new point on the other body\'s surface.';
+        this.repinContactButton.setAttribute('aria-pressed', 'false');
         this.removeContactButton = addButton('Remove contact', () => {
             const contact = this.core.selectedContact;
             if (contact) this.core.deleteContact(contact);
@@ -380,11 +401,15 @@ export class Pose3DEditorWindow {
             // TransformControls mutates its attached object before emitting
             // objectChange. Once cancelled, those live mutations are ignored,
             // so re-apply the pre-drag snapshot before the final commit.
+            this.core.clearContactPreview();
             this.core.restoreDragState(transaction.state);
         } else if (transaction.kind === 'contact' && event) {
-            this.probeContactDrag(transaction, event, true);
+            this.updateContactDrag(transaction, event, true);
+            this.core.clearContactPreview();
         } else if (transaction.kind === 'handle' && event) {
-            this.tryCreateContactFromDrop(transaction, event);
+            if (!this.tryCreateContactFromDrop(transaction, event)) this.core.clearContactPreview();
+        } else {
+            this.core.clearContactPreview();
         }
         this.core.commit();
         if (!transaction.cancelled) this.core.record();
@@ -394,18 +419,21 @@ export class Pose3DEditorWindow {
         this.infoOverride = '';
         this.updateTransformTools();
         this.updateInfo();
+        this.contactPanel?.refresh();
     }
 
     cancelActiveDrag() {
         const transaction = this.dragTransaction;
         if (!transaction || transaction.cancelled) return false;
         transaction.cancelled = true;
+        this.core.clearContactPreview();
         this.core.restoreDragState(transaction.state);
         this.core.commit();
         if (transaction.kind === 'contact' || transaction.kind === 'handle') this.attachGizmoForSelection();
         this.infoOverride = '';
         this.updateTransformTools();
         this.updateInfo();
+        this.contactPanel?.refresh();
         return true;
     }
 
@@ -438,11 +466,11 @@ export class Pose3DEditorWindow {
         const body = handle.userData?.poseBody ?? this.core.selectedBody;
         const chain = handle.userData?.chain;
         const anchored = handle.userData?.kind === 'target' ? this.core.contactForChain(body, chain) : null;
-        if (anchored && !event.altKey) {
-            const transaction = this.beginDrag('contact', handle, { handle, contact: anchored, lastProbe: 0 });
+        if (anchored && anchored.enabled !== false && !event.altKey) {
+            const transaction = this.beginDrag('contact', handle, { handle, contact: anchored, lastProbe: 0, freeMove: false });
             pending.transaction = transaction;
             canvas.style.cursor = 'grabbing';
-            this.infoOverride = 'Slide contact on the other body · release to confirm';
+            this.infoOverride = 'Drag on the other body to slide · drag off its surface to pause and pose freely';
             this.updateInfo();
             return;
         }
@@ -459,10 +487,10 @@ export class Pose3DEditorWindow {
             startHit: hit.clone(),
             startWorld: world.clone(),
         });
-        if (anchored && event.altKey) {
+        if (anchored && anchored.enabled !== false && event.altKey) {
             transaction.skipContactDrop = true;
             this.core.removeContact(anchored, { record: false, commit: false, emit: false });
-            this.infoOverride = 'Contact detached · drag to move the limb freely · Esc cancels';
+            this.infoOverride = 'Contact removed · drag to move the limb freely · Esc cancels';
             this.updateInfo();
         }
         pending.transaction = transaction;
@@ -473,9 +501,15 @@ export class Pose3DEditorWindow {
         const transaction = pending.transaction;
         if (!transaction || transaction.cancelled) return;
         if (transaction.kind === 'contact') {
-            this.probeContactDrag(transaction, event, false);
+            this.updateContactDrag(transaction, event, false);
             return;
         }
+        this.updateHandleDragPlane(transaction, event);
+        this.probeAttachPreview(transaction, event, false);
+    }
+
+    updateHandleDragPlane(transaction, event) {
+        if (!transaction?.plane || !transaction.handle || !event) return;
         this.dragRaycaster.setFromCamera(this.pointerNdc(event, this.canvas), this.viewport.camera);
         if (!this.dragRaycaster.ray.intersectPlane(transaction.plane, this.dragHit)) return;
         const targetWorld = this.dragHit.clone().sub(transaction.startHit).add(transaction.startWorld);
@@ -492,25 +526,104 @@ export class Pose3DEditorWindow {
     probeContactDrag(transaction, event, force = false) {
         if (!transaction || transaction.cancelled || !transaction.contact || !event) return false;
         const now = performance.now();
-        if (!force && now - (transaction.lastProbe ?? 0) < 40) return false;
+        if (!force && now - (transaction.lastProbe ?? 0) < 40) return null;
         transaction.lastProbe = now;
         const anchorBody = this.core.findBody(transaction.contact.b?.body_id);
         if (!anchorBody?.bodyMesh) return false;
         const result = pickSurfaceHitAt(this.core, event.clientX, event.clientY, this.canvas, this.viewport.camera, { include: [anchorBody] });
         if (!result || result.body !== anchorBody) return false;
-        return this.core.anchorContactFromHit(transaction.contact, anchorBody, result.hit, { rayOrigin: result.rayOrigin });
+        return this.core.anchorContactFromHit(transaction.contact, anchorBody, result.hit, { rayOrigin: result.rayOrigin }) === true;
+    }
+
+    beginContactFreeMove(transaction, event) {
+        if (!transaction?.contact || !event) return false;
+        const contact = transaction.contact;
+        if (contact.enabled !== false) {
+            this.core.setContactEnabled(contact, false, { record: false, commit: false, emit: false });
+        }
+        transaction.freeMove = true;
+        const handle = transaction.handle;
+        if (!handle) return false;
+        handle.parent?.updateWorldMatrix?.(true, false);
+        const world = handle.getWorldPosition(new T.Vector3());
+        const camera = this.viewport.camera;
+        const plane = new T.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new T.Vector3()), world);
+        this.dragRaycaster.setFromCamera(this.pointerNdc(event, this.canvas), camera);
+        const hit = new T.Vector3();
+        if (!this.dragRaycaster.ray.intersectPlane(plane, hit)) return false;
+        transaction.plane = plane;
+        transaction.startHit = hit.clone();
+        transaction.startWorld = world.clone();
+        this.infoOverride = 'Contact paused · drag to pose freely · release to confirm';
+        this.updateInfo();
+        return true;
+    }
+
+    updateContactDrag(transaction, event, force = false) {
+        if (!transaction || transaction.cancelled || !transaction.contact) return false;
+        if (!transaction.freeMove) {
+            const result = this.probeContactDrag(transaction, event, force);
+            if (result === null) return false;
+            if (result === true) return true;
+            if (!this.beginContactFreeMove(transaction, event)) return false;
+        }
+        this.updateHandleDragPlane(transaction, event);
+        return false;
+    }
+
+    buildAttachCandidate(transaction, event) {
+        if (!this.core.contactMode || !this.attachArmed || !transaction || transaction.skipContactDrop || !event) return null;
+        const handle = transaction.handle ?? transaction.object;
+        const chain = handle?.userData?.chain;
+        if (!chain || handle.userData?.kind !== 'target') return null;
+        const body = handle.userData?.poseBody ?? this.core.selectedBody;
+        if (!body || !this.core.bodies.includes(body) || this.core.contactForChain(body, chain)) return null;
+        const result = pickSurfaceHitAt(this.core, event.clientX, event.clientY, this.canvas, this.viewport.camera, { exclude: [body] });
+        if (!result) return null;
+        const preview = this.core.previewContactFromHit(body, chain, result.body, result.hit, { rayOrigin: result.rayOrigin });
+        if (!preview) return null;
+        return { preview, result, body, chain };
+    }
+
+    probeAttachPreview(transaction, event, force = false) {
+        if (transaction.kind !== 'handle' || transaction.skipContactDrop || !this.core.contactMode || !this.attachArmed) {
+            if (this.core.contactPreview) this.core.clearContactPreview();
+            return null;
+        }
+        const now = performance.now();
+        if (!force && now - (transaction.lastPreview ?? 0) < 40) return transaction.previewHit ?? null;
+        transaction.lastPreview = now;
+        const next = this.buildAttachCandidate(transaction, event);
+        transaction.previewHit = next;
+        if (!next) {
+            if (force || this.core.contactPreview) {
+                this.core.clearContactPreview();
+                if (!this.infoOverride || this.infoOverride.includes('attach') || this.infoOverride.includes('out of reach')) {
+                    this.infoOverride = '';
+                    this.updateInfo();
+                }
+            }
+            return null;
+        }
+        this.infoOverride = next.preview.reached
+            ? 'Release to attach contact'
+            : 'Contact out of reach · move closer or Esc to cancel';
+        this.updateInfo();
+        return next;
     }
 
     tryCreateContactFromDrop(transaction, event) {
-        if (!this.core.contactMode || !transaction || transaction.skipContactDrop || !event) return false;
-        const handle = transaction.handle ?? transaction.object;
-        const chain = handle?.userData?.chain;
-        if (!chain || handle.userData?.kind !== 'target') return false;
-        const body = handle.userData?.poseBody ?? this.core.selectedBody;
-        if (!body || !this.core.bodies.includes(body)) return false;
-        const result = pickSurfaceHitAt(this.core, event.clientX, event.clientY, this.canvas, this.viewport.camera, { exclude: [body] });
-        if (!result) return false;
-        return this.core.addContactFromHit(body, chain, result.body, result.hit, { rayOrigin: result.rayOrigin }) !== null;
+        if (!this.core.contactMode || !this.attachArmed || !transaction || transaction.skipContactDrop || !event) return false;
+        const candidate = this.buildAttachCandidate(transaction, event);
+        if (!candidate || !candidate.preview.reached) {
+            this.core.clearContactPreview();
+            return false;
+        }
+        const contact = this.core.addContactFromHit(candidate.body, candidate.chain, candidate.result.body, candidate.result.hit, {
+            rayOrigin: candidate.result.rayOrigin,
+        });
+        this.core.clearContactPreview();
+        return contact !== null;
     }
 
     clearHover() {
@@ -542,6 +655,70 @@ export class Pose3DEditorWindow {
         return `${contact.a?.chain ?? 'limb'} → ${this.bodyDisplayName(bodyB)}`;
     }
 
+    toggleAttachArmed() {
+        if (this.core.loading || this.core.disposed || !this.core.contactMode || this.core.bodies.length < 2) {
+            this.infoOverride = !this.core.contactMode
+                ? 'Turn on Contact mode (C) before arming Attach on drop.'
+                : 'Attach on drop needs at least two bodies.';
+            this.updateInfo();
+            return false;
+        }
+        this.attachArmed = !this.attachArmed;
+        if (!this.attachArmed) this.core.clearContactPreview();
+        this.infoOverride = '';
+        this.syncSettingsControls();
+        this.updateInfo();
+        return true;
+    }
+
+    startRepin(contact) {
+        if (!contact || !this.core.contacts.includes(contact) || this.core.loading || this.core.disposed) return false;
+        if (this.core.selectedContact !== contact) {
+            this.core.selectContact(contact);
+            this.core.commit();
+        }
+        this.pendingRepinContact = contact;
+        this.core.clearContactPreview();
+        this.infoOverride = `Re-pin ${this.contactDescription(contact)}: click the surface of the other body · Esc cancels`;
+        this.updateInfo();
+        this.syncSettingsControls();
+        this.canvas?.focus?.({ preventScroll: true });
+        return true;
+    }
+
+    cancelRepin() {
+        if (!this.pendingRepinContact) return false;
+        this.pendingRepinContact = null;
+        this.infoOverride = '';
+        this.updateInfo();
+        this.syncSettingsControls();
+        return true;
+    }
+
+    handleRepinPointer(event) {
+        const contact = this.pendingRepinContact;
+        if (!contact || !this.core.contacts.includes(contact)) {
+            this.cancelRepin();
+            return;
+        }
+        const anchorBody = this.core.findBody(contact.b?.body_id);
+        if (!anchorBody?.bodyMesh) {
+            this.cancelRepin();
+            return;
+        }
+        const result = pickSurfaceHitAt(this.core, event.clientX, event.clientY, this.canvas, this.viewport.camera, { include: [anchorBody] });
+        if (!result || result.body !== anchorBody) {
+            this.infoOverride = `Re-pin ${this.contactDescription(contact)}: click the surface of the other body · Esc cancels`;
+            this.updateInfo();
+            return;
+        }
+        this.pendingRepinContact = null;
+        this.core.repinContactFromHit(contact, anchorBody, result.hit, { rayOrigin: result.rayOrigin });
+        this.infoOverride = '';
+        this.updateInfo();
+        this.syncSettingsControls();
+    }
+
     updateHover(x, y) {
         if (this.closed || !this.canvas) return;
         if (this.gizmo.dragging || this.dragTransaction || this.pendingHandle) {
@@ -561,15 +738,24 @@ export class Pose3DEditorWindow {
                 this.tooltip.hidden = true;
                 return;
             }
-            this.showTooltip(`Contact: ${this.contactDescription(contact)} · drag target to slide · Alt-drag to detach`, x, y);
+            const paused = contact.enabled === false || contact._paused;
+            this.showTooltip(
+                paused
+                    ? `Contact: ${this.contactDescription(contact)} · paused — drag target to pose freely`
+                    : `Contact: ${this.contactDescription(contact)} · drag target to slide · drag off surface to pause · Alt-drag to detach`,
+                x, y,
+            );
             return;
         }
         this.core.setHoveredContact(null);
         this.canvas.style.cursor = 'pointer';
         const info = targetInfo(this.core, object);
         const partner = this.core.mirrorPartner(object);
+        const anchoredContact = info?.anchored
+            ? this.core.contactForChain(object.userData?.poseBody ?? this.core.selectedBody, object.userData?.chain)
+            : null;
         const text = info?.anchored
-            ? `${info.label} · contact (drag to slide · Alt-drag to detach)`
+            ? `${info.label} · ${anchoredContact?.enabled === false ? 'contact paused (drag to pose freely)' : 'contact (drag to slide · drag off surface to pause · Alt-drag to detach)'}`
             : `${info?.label ?? 'Control'}${object.userData?.chain ? ' · drag to move' : ''}${partner ? ' · mirrored' : ''}`;
         this.showTooltip(text, x, y);
     }
@@ -642,6 +828,13 @@ export class Pose3DEditorWindow {
         // target or pole selects it and arms a direct screen-plane drag; this
         // also lets a different handle be grabbed through the old gizmo.
         canvas.addEventListener('pointerdown', event => {
+            if (event.button === 0 && this.pendingRepinContact) {
+                this.handleRepinPointer(event);
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                canvas.focus({ preventScroll: true });
+                return;
+            }
             if (event.button !== 0 || this.gizmo.dragging || this.pendingHandle || this.dragTransaction) return;
             const candidates = pickControlsAt(core, event.clientX, event.clientY, canvas, this.viewport.camera);
             const previous = this.lastClick;
@@ -803,6 +996,7 @@ export class Pose3DEditorWindow {
         });
         on('selection', () => {
             if (this.closed) return;
+            if (this.pendingRepinContact && this.core.selectedContact !== this.pendingRepinContact) this.pendingRepinContact = null;
             this.infoOverride = '';
             this.attachGizmoForSelection();
             this.syncTreeSelection();
@@ -812,6 +1006,11 @@ export class Pose3DEditorWindow {
         });
         on('structure', () => {
             if (this.closed) return;
+            if (this.core.bodies.length < 2) {
+                this.attachArmed = false;
+                this.pendingRepinContact = null;
+                this.core.clearContactPreview();
+            }
             this.rebuildTree();
             this.attachGizmoForSelection();
             this.updateTransformTools();
@@ -820,8 +1019,14 @@ export class Pose3DEditorWindow {
         });
         on('settings', () => {
             if (this.closed) return;
+            if (!this.core.contactMode) {
+                this.attachArmed = false;
+                this.pendingRepinContact = null;
+                this.core.clearContactPreview();
+            }
             this.syncSettingsControls();
             this.attachGizmoForSelection();
+            this.contactPanel?.refresh();
             this.updateInfo();
         });
         on('history', () => {
@@ -830,9 +1035,11 @@ export class Pose3DEditorWindow {
         });
         on('contacts', () => {
             if (this.closed) return;
+            if (this.pendingRepinContact && !this.core.contacts.includes(this.pendingRepinContact)) this.pendingRepinContact = null;
             if (!this.pendingHandle && !this.dragTransaction) this.attachGizmoForSelection();
             this.syncSettingsControls();
             this.updateTransformTools();
+            this.contactPanel?.refresh();
             this.updateInfo();
         });
         on('imported', payload => {
@@ -868,6 +1075,7 @@ export class Pose3DEditorWindow {
         this.modelTree?.setActions(loading, !!this.core.selectedBody);
         this.syncHistoryControls();
         this.syncSettingsControls();
+        this.contactPanel?.refresh();
         this.updateTransformTools();
         this.refreshActions();
     }
@@ -907,7 +1115,26 @@ export class Pose3DEditorWindow {
         this.contactButton.style.borderColor = contactMode ? '#83a9c9' : '#606060';
         const loading = core.loading || core.disposed;
         this.contactButton.disabled = loading || (core.bodies.length < 2 && !contactMode);
-        this.removeContactButton.disabled = loading || !core.selectedContact;
+        const attachArmed = contactMode && !!this.attachArmed;
+        this.attachButton.textContent = attachArmed ? 'Attach on drop: On' : 'Attach on drop: Off';
+        this.attachButton.setAttribute('aria-pressed', String(attachArmed));
+        this.attachButton.style.backgroundColor = attachArmed ? '#36536b' : '';
+        this.attachButton.style.borderColor = attachArmed ? '#83a9c9' : '#606060';
+        this.attachButton.disabled = loading || !contactMode || core.bodies.length < 2;
+        const selectedContact = core.selectedContact;
+        const paused = !!selectedContact && selectedContact.enabled === false;
+        this.pauseContactButton.textContent = paused ? 'Resume contact' : 'Pause contact';
+        this.pauseContactButton.setAttribute('aria-pressed', String(paused));
+        this.pauseContactButton.style.backgroundColor = paused ? '#36536b' : '';
+        this.pauseContactButton.style.borderColor = paused ? '#83a9c9' : '#606060';
+        this.pauseContactButton.disabled = loading || !selectedContact;
+        const repinActive = !!this.pendingRepinContact;
+        this.repinContactButton.textContent = repinActive ? 'Cancel re-pin' : 'Re-pin contact';
+        this.repinContactButton.setAttribute('aria-pressed', String(repinActive));
+        this.repinContactButton.style.backgroundColor = repinActive ? '#36536b' : '';
+        this.repinContactButton.style.borderColor = repinActive ? '#83a9c9' : '#606060';
+        this.repinContactButton.disabled = loading || (!selectedContact && !repinActive);
+        this.removeContactButton.disabled = loading || !selectedContact;
         for (const button of [this.floorButton, this.outlineButton]) button.disabled = loading;
         for (const { button } of this.pointGroupButtons.values()) button.disabled = loading;
         this.mirrorButton.disabled = loading || !body;
@@ -997,14 +1224,25 @@ export class Pose3DEditorWindow {
         const info = targetInfo(this.core, object);
         if (!object || !info) {
             if (contact) {
-                this.info.textContent = `Contact: ${this.contactDescription(contact)} · drag its IK target on the surface to slide · Alt-drag target or Remove contact to detach`;
+                const paused = contact.enabled === false || contact._paused;
+                this.info.textContent = paused
+                    ? `Contact: ${this.contactDescription(contact)} · paused — drag its IK target to pose freely · P or Resume to snap back · Re-pin to move anchor`
+                    : `Contact: ${this.contactDescription(contact)} · drag its IK target on surface to slide · drag off surface to pause · Alt-drag to remove · P pause/resume`;
                 return;
             }
-            this.info.textContent = this.core.contactMode ? DEFAULT_CONTACT_INFO : DEFAULT_INFO;
+            this.info.textContent = this.core.contactMode
+                ? (this.attachArmed
+                    ? 'Attach on drop armed: drag a hand/foot IK target over another body and release on the preview · A disarms · Esc cancels'
+                    : DEFAULT_CONTACT_INFO)
+                : DEFAULT_INFO;
             return;
         }
         if (info.anchored) {
-            this.info.textContent = `${info.label} · contact (${this.contactDescription(this.core.contactForChain(object.userData?.poseBody, object.userData?.chain))}) · drag to slide · Alt-drag to detach`;
+            const anchoredContact = this.core.contactForChain(object.userData?.poseBody ?? this.core.selectedBody, object.userData?.chain);
+            const paused = anchoredContact?.enabled === false;
+            this.info.textContent = paused
+                ? `${info.label} · contact paused (${this.contactDescription(anchoredContact)}) · drag to pose freely · P resume · Re-pin to move anchor`
+                : `${info.label} · contact (${this.contactDescription(anchoredContact)}) · drag to slide · drag off surface to pause · Alt-drag to detach`;
             return;
         }
         const names = { translate: 'W Move', rotate: 'E Rotate', scale: 'R Scale' };
@@ -1019,7 +1257,10 @@ export class Pose3DEditorWindow {
         const info = targetInfo(this.core, selected);
         if (!info) return false;
         if (info.anchored) {
-            this.infoOverride = `${info.label}: anchored by a contact. Drag it on the other body's surface to slide it, or Alt-drag to detach.`;
+            const contact = this.core.contactForChain(selected.userData?.poseBody ?? this.core.selectedBody, selected.userData?.chain);
+            this.infoOverride = contact?.enabled === false
+                ? `${info.label}: contact is paused. Drag it to pose freely, or resume/Re-pin from the Contacts panel.`
+                : `${info.label}: contact is held by IK. Drag it on the other body's surface to slide, drag off the surface to pause, or Alt-drag to detach.`;
             this.updateInfo();
             return false;
         }
@@ -1065,6 +1306,10 @@ export class Pose3DEditorWindow {
                     this.finishDrag(pending.transaction);
                     this.restorePendingHandle();
                 }
+                return;
+            }
+            if (this.pendingRepinContact) {
+                this.cancelRepin();
                 return;
             }
             this.close();
@@ -1116,6 +1361,19 @@ export class Pose3DEditorWindow {
                 this.core.setContactMode(!this.core.contactMode);
                 return;
             }
+            if (key === 'a') {
+                event.preventDefault();
+                event.stopPropagation();
+                this.toggleAttachArmed();
+                return;
+            }
+            if (key === 'p' && this.core.selectedContact) {
+                event.preventDefault();
+                event.stopPropagation();
+                const contact = this.core.selectedContact;
+                this.core.setContactEnabled(contact, contact.enabled === false);
+                return;
+            }
             if ((key === 'delete' || key === 'backspace') && this.core.selectedContact) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1150,6 +1408,11 @@ export class Pose3DEditorWindow {
         this.hoverFrame = 0;
         this.core.setHoverObject(null);
         this.core.setHoveredContact(null);
+        this.core.clearContactPreview();
+        this.pendingRepinContact = null;
+        this.contactPanel?.dispose();
+        this.contactPanel = null;
+        this.attachArmed = false;
         for (const unsubscribe of this.coreUnsubscribes.splice(0)) {
             try {
                 unsubscribe();

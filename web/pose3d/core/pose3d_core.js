@@ -8,7 +8,18 @@ import { PoseShapeState, validMHRShape, loadMHRShapeBasis } from './shape_state.
 import { notifyPoseRegions } from '../util/pose_region_bridge.js';
 import { buildBonePairs, buildChainPairs, pairedBoneIndex, mirrorChainFor, mirrorBoneRotation, restMirrorForBone, mirrorHandlePair } from './pose_symmetry.js';
 import { pickPoseAt } from './pose_picking.js';
-import { solveContacts, validContacts, cloneContacts, normalizeStoredContacts, resolveSurfaceAnchor, resolveChainContactPointWorld, contactAnchorFromHit, DEFAULT_CONTACT_OFFSET } from './pose_contacts.js';
+import {
+    solveContacts,
+    validContacts,
+    cloneContacts,
+    normalizeStoredContacts,
+    resolveSurfaceAnchor,
+    resolveChainContactPointWorld,
+    contactAnchorFromHit,
+    evaluateContact,
+    defaultContactOffset,
+    clampContactOffset,
+} from './pose_contacts.js';
 
 const names = ["pelvis", "left_hip", "right_hip", "spine1", "left_knee", "right_knee", "spine2", "left_ankle", "right_ankle", "spine3", "left_foot", "right_foot", "neck", "left_collar", "right_collar", "head", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow", "left_wrist", "right_wrist"];
 const parents = [-1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 12, 13, 14, 16, 17, 18, 19];
@@ -118,6 +129,7 @@ export class Pose3DCore {
         this.selectedContact = null;
         this.hoveredContact = null;
         this.contactMode = false;
+        this.contactPreview = null;
         this.nextContactId = 0;
         this.ray = new T.Raycaster();
         this.editorHelpers = new Set();
@@ -134,6 +146,21 @@ export class Pose3DCore {
         this.contactLinks = new T.Group();
         this.contactOverlay.add(this.contactLinks, this.contactMarkers);
         this.contactMarkerMap = new Map();
+        this.contactPreviewMarker = new T.Mesh(
+            new T.SphereGeometry(.022, 14, 10),
+            new T.MeshBasicMaterial({ color: 0x57e0af, depthTest: false, depthWrite: false, transparent: true, opacity: .7 }),
+        );
+        this.contactPreviewMarker.renderOrder = 7;
+        this.contactPreviewMarker.visible = false;
+        this.contactPreviewMarker.userData = { preview: true, baseRadius: .022, pixelRadius: 9 };
+        const previewGeometry = new T.BufferGeometry();
+        previewGeometry.setAttribute('position', new T.BufferAttribute(new Float32Array(6), 3));
+        this.contactPreviewLine = new T.Line(previewGeometry, new T.LineBasicMaterial({ color: 0x57e0af, transparent: true, opacity: .45, depthTest: false, depthWrite: false }));
+        this.contactPreviewLine.renderOrder = 5;
+        this.contactPreviewLine.frustumCulled = false;
+        this.contactPreviewLine.visible = false;
+        this.contactMarkers.add(this.contactPreviewMarker);
+        this.contactLinks.add(this.contactPreviewLine);
         this.scene.add(this.contactOverlay);
         this.editorHelpers.add(this.contactOverlay);
         this.camera = new T.PerspectiveCamera(DEFAULT_FOV, 1, .01, 100);
@@ -335,6 +362,7 @@ export class Pose3DCore {
         this.contacts = [];
         this.selectedContact = null;
         this.hoveredContact = null;
+        this.contactPreview = null;
         this.updateContactMarkers();
         this.activeBody = null;
         this.selectedBody = null;
@@ -698,7 +726,8 @@ export class Pose3DCore {
     }
 
     isChainAnchored(body, chain) {
-        return this.contactForChain(body, chain) !== null;
+        const contact = this.contactForChain(body, chain);
+        return !!contact && contact.enabled !== false && !contact._paused;
     }
 
     setHoveredContact(contact) {
@@ -728,6 +757,9 @@ export class Pose3DCore {
         if (!next) {
             this.selectedContact = null;
             this.hoveredContact = null;
+            this.contactPreview = null;
+            if (this.contactPreviewMarker) this.contactPreviewMarker.visible = false;
+            if (this.contactPreviewLine) this.contactPreviewLine.visible = false;
         }
         this.updateControllerVisibility();
         this.refreshControlAppearance();
@@ -753,25 +785,30 @@ export class Pose3DCore {
         const chainObj = typeof chain === 'string' ? this.findChain(body, chain) : chain;
         if (!chainObj || this.findChain(body, chainObj.name) !== chainObj) return null;
         if (!anchorBody.bodyMesh || !hit?.face) return null;
-        const existingIndex = this.contacts.findIndex(contact => contact.a.body_id === body.id && contact.a.chain === chainObj.name);
-        if (existingIndex < 0 && this.contacts.length >= 256) {
+        if (this.contactForChain(body, chainObj)) return null;
+        if (this.contacts.length >= 256) {
             this.setStatus('The scene supports up to 256 contacts.');
             return null;
         }
         const anchor = contactAnchorFromHit(anchorBody, hit, {
-            offset: Number.isFinite(options.offset) ? options.offset : DEFAULT_CONTACT_OFFSET,
+            offset: Number.isFinite(options.offset) ? options.offset : defaultContactOffset(chainObj),
             rayOrigin: options.rayOrigin ?? null,
         });
         if (!anchor) return null;
-        if (existingIndex >= 0) this.contacts.splice(existingIndex, 1);
+        const localOffset = Array.isArray(options.localOffset) && options.localOffset.length === 3 && options.localOffset.every(Number.isFinite)
+            ? options.localOffset.slice()
+            : [0, 0, 0];
         const contact = {
             id: this.nextContactIdString(),
             type: 'limb_surface',
-            a: { body_id: body.id, chain: chainObj.name },
+            enabled: true,
+            a: { body_id: body.id, chain: chainObj.name, local_offset: localOffset },
             b: anchor,
         };
         contact._reached = true;
+        contact._paused = false;
         this.contacts.push(contact);
+        this.contactPreview = null;
         this.selectedContact = contact;
         this.hoveredContact = null;
         this.selected = null;
@@ -784,10 +821,70 @@ export class Pose3DCore {
         return contact;
     }
 
+    previewContactFromHit(body, chain, anchorBody, hit, options = {}) {
+        if (!this.bodies.includes(body) || !this.bodies.includes(anchorBody) || body === anchorBody) {
+            this.clearContactPreview();
+            return null;
+        }
+        const chainObj = typeof chain === 'string' ? this.findChain(body, chain) : chain;
+        if (!chainObj || this.findChain(body, chainObj.name) !== chainObj || this.contactForChain(body, chainObj)) {
+            this.clearContactPreview();
+            return null;
+        }
+        if (!anchorBody.bodyMesh || !hit?.face) {
+            this.clearContactPreview();
+            return null;
+        }
+        const anchor = contactAnchorFromHit(anchorBody, hit, {
+            offset: Number.isFinite(options.offset) ? options.offset : defaultContactOffset(chainObj),
+            rayOrigin: options.rayOrigin ?? null,
+        });
+        if (!anchor) {
+            this.clearContactPreview();
+            return null;
+        }
+        const localOffset = Array.isArray(options.localOffset) && options.localOffset.length === 3 && options.localOffset.every(Number.isFinite)
+            ? options.localOffset.slice()
+            : [0, 0, 0];
+        const candidate = {
+            id: 'preview',
+            type: 'limb_surface',
+            enabled: true,
+            a: { body_id: body.id, chain: chainObj.name, local_offset: localOffset },
+            b: anchor,
+        };
+        const evaluation = evaluateContact(this, candidate);
+        if (!evaluation.valid) {
+            this.clearContactPreview();
+            return null;
+        }
+        candidate._reached = evaluation.reached;
+        candidate._invalid = false;
+        this.contactPreview = {
+            contact: candidate,
+            reached: evaluation.reached,
+            valid: true,
+            distance: evaluation.distance,
+            reach: evaluation.reach,
+        };
+        this.updateContactMarkers();
+        this.emit('render');
+        return this.contactPreview;
+    }
+
+    clearContactPreview() {
+        if (!this.contactPreview) return false;
+        this.contactPreview = null;
+        this.updateContactPreviewMarker();
+        this.emit('render');
+        return true;
+    }
+
     anchorContactFromHit(contact, anchorBody, hit, options = {}) {
         if (!contact || !this.contacts.includes(contact) || !this.bodies.includes(anchorBody)) return false;
+        if (anchorBody.id !== contact.b?.body_id) return false;
         const anchor = contactAnchorFromHit(anchorBody, hit, {
-            offset: contact.b?.offset ?? DEFAULT_CONTACT_OFFSET,
+            offset: contact.b?.offset ?? defaultContactOffset(this.findChain(this.findBody(contact.a?.body_id), contact.a?.chain)),
             rayOrigin: options.rayOrigin ?? null,
         });
         if (!anchor) return false;
@@ -796,6 +893,102 @@ export class Pose3DCore {
         this.updateContactMarkers();
         this.emit('render');
         return true;
+    }
+
+    repinContactFromHit(contact, anchorBody, hit, options = {}) {
+        if (!contact || !this.contacts.includes(contact) || !this.bodies.includes(anchorBody)) return false;
+        if (anchorBody.id !== contact.b?.body_id) return false;
+        const anchor = contactAnchorFromHit(anchorBody, hit, {
+            offset: contact.b?.offset ?? defaultContactOffset(this.findChain(this.findBody(contact.a?.body_id), contact.a?.chain)),
+            rayOrigin: options.rayOrigin ?? null,
+        });
+        if (!anchor) return false;
+        contact.b = anchor;
+        contact.enabled = true;
+        contact._paused = false;
+        this.resolveContacts();
+        this.updateContactMarkers();
+        this.refreshControlAppearance();
+        this.commit();
+        this.record();
+        this.emit('contacts');
+        this.emit('selection');
+        this.emit('render');
+        return true;
+    }
+
+    setContactEnabled(contact, enabled, { record = true, commit = true, emit = true } = {}) {
+        const index = this.contacts.indexOf(contact);
+        if (index < 0) return false;
+        const next = enabled === true;
+        const current = contact.enabled !== false;
+        if (current === next) return false;
+        contact.enabled = next;
+        contact._paused = !next;
+        this.resolveContacts();
+        this.updateContactMarkers();
+        this.refreshControlAppearance();
+        if (commit) this.commit();
+        if (record) this.record();
+        if (emit) {
+            this.emit('contacts');
+            this.emit('selection');
+        }
+        this.emit('render');
+        return true;
+    }
+
+    setContactOffset(contact, value, { finish = true } = {}) {
+        if (!this.contacts.includes(contact) || typeof value !== 'number' || !Number.isFinite(value)) return false;
+        const next = clampContactOffset(value, contact.b.offset);
+        let changed = false;
+        if (contact.b.offset !== next) {
+            contact.b.offset = next;
+            changed = true;
+            this.resolveContacts();
+            this.updateContactMarkers();
+            this.refreshControlAppearance();
+            this.commit();
+            this.emit('render');
+        }
+        if (finish) {
+            this.record();
+            this.emit('contacts');
+        }
+        return changed;
+    }
+
+    flipContactNormal(contact) {
+        if (!this.contacts.includes(contact)) return false;
+        contact.b.normal_sign = contact.b.normal_sign === -1 ? 1 : -1;
+        this.resolveContacts();
+        this.updateContactMarkers();
+        this.refreshControlAppearance();
+        this.commit();
+        this.record();
+        this.emit('contacts');
+        this.emit('render');
+        return true;
+    }
+
+    setContactLocalOffset(contact, offset, { finish = true } = {}) {
+        if (!this.contacts.includes(contact) || !Array.isArray(offset) || offset.length !== 3 || !offset.every(Number.isFinite)) return false;
+        const next = offset.map(value => Math.max(-2, Math.min(2, value)));
+        const current = contact.a.local_offset ?? [0, 0, 0];
+        const changed = !current.every((value, index) => value === next[index]);
+        if (changed) {
+            contact.a.local_offset = next;
+            this.resolveContacts();
+            this.updateContactMarkers();
+            this.refreshControlAppearance();
+            this.commit();
+            this.emit('render');
+        }
+        if (finish) {
+            this.record();
+            this.emit('contacts');
+        }
+        return changed;
     }
 
     removeContact(contact, { record = true, commit = true, emit = true } = {}) {
@@ -825,7 +1018,7 @@ export class Pose3DCore {
     resolveContacts() {
         if (this.disposed) return false;
         if (!Array.isArray(this.contacts) || !this.contacts.length) {
-            if (this.contactMarkerMap?.size || this.contactMarkers?.children?.length) this.updateContactMarkers();
+            if (this.contactMarkerMap?.size || this.contactPreview) this.updateContactMarkers();
             return false;
         }
         const solved = solveContacts(this);
@@ -862,7 +1055,7 @@ export class Pose3DCore {
             const anchor = anchorBody ? resolveSurfaceAnchor(anchorBody, contact.b) : null;
             const bodyA = this.findBody(contact.a.body_id);
             const chain = this.findChain(bodyA, contact.a.chain);
-            const contactWorld = bodyA && chain ? resolveChainContactPointWorld(bodyA, chain) : null;
+            const contactWorld = bodyA && chain ? resolveChainContactPointWorld(bodyA, chain, contact.a.local_offset) : null;
             const line = marker.userData.line;
             if (!anchor) {
                 marker.visible = false;
@@ -896,11 +1089,57 @@ export class Pose3DCore {
             marker.material?.dispose?.();
             this.contactMarkerMap.delete(id);
         }
+        this.updateContactPreviewMarker();
         this.contactOverlay.visible = this.contactMode === true;
         this.paintContactMarkers();
     }
 
+    updateContactPreviewMarker() {
+        const marker = this.contactPreviewMarker;
+        const line = this.contactPreviewLine;
+        if (!marker) return;
+        const preview = this.contactPreview;
+        if (!preview?.contact || !preview.valid) {
+            marker.visible = false;
+            if (line) line.visible = false;
+            return;
+        }
+        const contact = preview.contact;
+        const anchorBody = this.findBody(contact.b?.body_id);
+        const bodyA = this.findBody(contact.a?.body_id);
+        const chain = this.findChain(bodyA, contact.a?.chain);
+        const anchor = anchorBody && anchorBody.bodyMesh ? resolveSurfaceAnchor(anchorBody, contact.b) : null;
+        const contactWorld = bodyA && chain ? resolveChainContactPointWorld(bodyA, chain, contact.a.local_offset) : null;
+        if (!anchor) {
+            marker.visible = false;
+            if (line) line.visible = false;
+            return;
+        }
+        const color = preview.reached ? 0x57e0af : 0xff5f5f;
+        marker.visible = true;
+        marker.position.copy(anchor.point);
+        marker.material.color.setHex(color);
+        marker.material.opacity = .72;
+        if (line) {
+            if (contactWorld) {
+                line.visible = true;
+                const positions = line.geometry.attributes.position;
+                positions.setXYZ(0, contactWorld.x, contactWorld.y, contactWorld.z);
+                positions.setXYZ(1, anchor.point.x, anchor.point.y, anchor.point.z);
+                positions.needsUpdate = true;
+                line.material.color.setHex(color);
+                line.material.opacity = .45;
+            } else line.visible = false;
+        }
+    }
+
     contactMarkerColor(contact) {
+        const paused = contact.enabled === false || contact._paused;
+        if (paused) {
+            if (contact === this.hoveredContact) return 0x8be9fd;
+            if (contact === this.selectedContact) return 0xd7dde8;
+            return 0x8a93a0;
+        }
         if (contact._reached === false || contact._invalid) return 0xff5f5f;
         if (contact === this.selectedContact) return 0xffd166;
         if (contact === this.hoveredContact) return 0x8be9fd;
@@ -911,11 +1150,15 @@ export class Pose3DCore {
         for (const marker of this.contactMarkers?.children ?? []) {
             const contact = marker.userData?.contact;
             if (!contact) continue;
+            const paused = contact.enabled === false || contact._paused;
             const color = this.contactMarkerColor(contact);
             marker.material?.color?.setHex?.(color);
-            marker.material.opacity = 1;
+            marker.material.opacity = paused ? .65 : 1;
             const line = marker.userData?.line;
-            if (line?.material?.color) line.material.color.setHex(color);
+            if (line?.material?.color) {
+                line.material.color.setHex(color);
+                line.material.opacity = paused ? .35 : .65;
+            }
         }
     }
 
@@ -1617,6 +1860,7 @@ export class Pose3DCore {
         }
         this.selectedContact = null;
         this.hoveredContact = null;
+        this.contactPreview = null;
         // Undo/redo restores poses and scene settings, but the output camera
         // belongs to the node and must stay where the user placed it.
         this.restoreSceneSettings(data, { preserveCamera: true });

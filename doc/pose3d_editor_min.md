@@ -69,43 +69,72 @@ another body's shoulder, waist or back:
 
 - Click **Contact mode: On** in the editor toolbar (or press `C` while the
   viewport is focused) to expose the root rings and IK target handles of the
-  other bodies, together with contact markers. The selected body keeps its
-  normal controls. Contact markers and the edit helpers are editor-only and do
-  not appear in the node preview or in any rendered output.
-- Drag a hand or foot IK target handle (the green sphere) of the active body
-  and release it over another body's mesh. The hand/foot is attached to the
-  hit point on that body's skinned surface; the contact is created together
-  with the drag as one undo step.
-- While a contact is active, moving, rotating or scaling either body (or
-  editing its bones/shape) re-solves the attached limb's IK so its palm or
-  sole stays on the same surface point. Contacts remain active even when
+  other bodies, contact markers and the **Contacts** section in the left
+  sidebar. The selected body keeps its normal controls. Contact markers,
+  preview markers and edit helpers are editor-only and do not appear in the
+  node preview or in any rendered output.
+- Contacts are **not created automatically**. Turn on **Attach on drop: On**
+  in the toolbar (or press `A`) while Contact mode is on. Dragging a hand or
+  foot IK target handle of the active body over another body then shows a
+  ghost preview marker, an offset preview and a green/red reach state in the
+  footer. Releasing on a reachable preview creates the contact in one undo
+  step; releasing elsewhere, `Esc`, or turning off Contact mode leaves the
+  limb free. Unreachable previews are red and do not create contacts.
+- At most one contact is kept per IK chain. A second attach on an already
+  contacted chain is refused; use **Re-pin**, **Remove** or **Resume** instead
+  of silently replacing it. Deleting a body removes every contact that
+  references it.
+- An active contact is held by IK: moving, rotating or scaling either body (or
+  editing its bones/shape) re-solves the attached limb so its palm or sole
+  stays on the same surface point. Contacts remain active even when
   **Contact mode** is turned off; the toggle only controls the marker display
   and the extra interaction handles.
-- Dragging the attached limb's IK target handle slides the contact over the
-  other body's surface (raycast under the pointer). Hold `Alt` while starting
-  that drag to detach the contact and move the limb freely. A selected contact
-  can also be removed with the **Remove contact** toolbar button or
-  `Delete` / `Backspace`.
-- Clicking a contact marker selects the contact; it can be hovered for a
-  tooltip and its marker colour shows the state: green for an active contact,
-  yellow when selected, cyan on hover and red when the target is out of the
-  limb's reach. Out-of-reach contacts are kept but the IK stops at maximum
-  extension; move the bodies closer to restore contact.
-- At most one active contact is kept per IK chain (creating another on the same
-  chain replaces the previous one). Deleting a body removes every contact that
-  references it. `Ctrl+Z` / `Ctrl+Y` restore contacts together with the pose;
-  `Esc` cancels a contact creation, slide or attachment drag.
+- Dragging an active contact's IK target handle slides the contact over the
+  other body's surface (raycast under the pointer). If the pointer leaves the
+  partner surface, the contact is **paused automatically** and the limb
+  continues moving freely with the drag. Hold `Alt` while starting the drag to
+  remove the contact and move the limb freely instead.
+- **Pause / Resume** (`P` or toolbar / Contacts panel) temporarily disables the
+  IK constraint without deleting the contact or its anchor. A paused contact
+  keeps its marker (gray) and all limb controls work freely, including FK bone
+  rotation. **Resume** snaps the limb back to the anchor; if it cannot reach,
+  the marker turns red and the IK stops at maximum extension.
+- **Re-pin contact** (toolbar or Contacts panel) lets you click a new point on
+  the partner body's surface. It replaces the anchor, restores the contact to
+  active and solves the IK to the new point; `Esc` cancels re-pinning.
+- The **Contacts** panel lists every contact with its state (`Active`,
+  `Paused`, `Out of reach`). For the selected contact it offers Pause/Resume,
+  Re-pin, Remove, **Clearance** (a signed offset in meters along the surface
+  normal, adjustable with a slider or number field), **Flip** (reverse the
+  offset side), and a **Contact point** preset (`Palm`, `Wrist`, `Knuckles` for
+  arms; `Sole / midfoot`, `Ankle`, `Ball / toe` for legs) plus custom X/Y/Z
+  offset in limb-local meters. Clearance changes preview live and are recorded
+  as one undo step on release.
+- Clicking a contact marker selects that contact and opens its details in the
+  panel. Marker colours show state: green active, gray paused, yellow/light
+  gray selected, cyan hover, red when out of reach. The ghost preview is green
+  when reachable and red when out of reach.
+- A selected contact can be removed with **Remove contact**, `Delete` or
+  `Backspace`. `Ctrl+Z` / `Ctrl+Y` restore contacts, pause state, clearance,
+  contact-point offsets and anchors together with the pose. `Esc` cancels a
+  contact preview, slide, attachment drag or re-pin pick.
 
-The contact points for hands are derived from the wrist and knuckle bones, and
-for feet from the foot/ball bones, so the palm or sole lands on the surface
-rather than the raw IK target. Contacts are stored as optional `contacts` in
-the hidden `pose_data` widget; older scenes without the field load with no
-contacts. The `contact_mode` editor toggle is stored alongside
-`control_visibility`. Contact mode currently supports skinned mesh surfaces
+The default hand contact point is derived from the wrist and knuckle bones and
+the default foot point from the foot/ball bones. New arms and legs use separate
+default clearance values; the offset and limb-local contact point remain fully
+editable. Contacts are stored as optional `contacts` in the hidden `pose_data`
+widget with optional `enabled`, `a.local_offset`, signed `b.offset` and
+`b.normal_sign` fields; older scenes without the new fields load with active
+contacts, zero local offset and their saved offset. The `contact_mode` editor
+toggle is stored alongside `control_visibility`; the `Attach on drop` arming is
+session-only and always starts off. Contact mode supports skinned mesh surfaces
 (MHR bodies) and one-way limb-to-surface anchors; it is not a physics or
-collision solver, does not add joint limits, and does not automatically
-resolve interpenetration between torsos/limbs. Hand orientation relative to
-the surface normal is still adjusted manually with the wrist/finger controls.
+collision solver, does not add joint limits, and does not automatically resolve
+interpenetration between torsos/limbs. Use Pause/Resume, free dragging,
+Clearance, Flip, Contact point offsets and Re-pin to fix overlaps manually
+(for example when legs wrap around another body's hips). Hand orientation
+relative to the surface normal is still adjusted with the wrist/finger
+controls.
 
 ### Node preview vs. editor window
 
@@ -226,7 +255,8 @@ finished loading.
 - **layout** - `side_by_side` or `camera`. Imported characters always use the
   female MHR body preset; use the shape sliders in the editor to adjust them.
 - **pose_data** - hidden scene state, including the node's output camera, saved
-  camera view, optional `contacts` and the editor's `contact_mode` toggle.
+  camera view, optional `contacts` (with pause, clearance and contact-point
+  data) and the editor's `contact_mode` toggle.
 - **render_data** - hidden browser capture.
 
 ## Outputs

@@ -24,7 +24,7 @@ export function targetInfo(core, object) {
     if (chain) {
         const pole = object.userData.kind === 'pole';
         const body = object.userData.poseBody ?? core.selectedBody;
-        const anchored = !pole && !!core.contactForChain?.(body, chain);
+        const anchored = !pole && !!core.isChainAnchored?.(body, chain);
         return {
             kind: pole ? 'ik-pole' : 'ik-target',
             label: `${chain.name} ${pole ? 'pole' : 'IK target'}`,
@@ -186,7 +186,7 @@ export function pickContactAt(core, clientX, clientY, canvas, camera) {
     camera.updateMatrixWorld(true);
     let best = null;
     for (const marker of core.contactMarkers?.children ?? []) {
-        if (!marker?.visible || !marker.userData?.contact) continue;
+        if (!marker?.visible || marker.userData?.preview || !marker.userData?.contact) continue;
         marker.getWorldPosition(_world);
         const center = projectedCenter(_world, camera, rect);
         if (!Number.isFinite(center.x) || center.z < -1 || center.z > 1) continue;
